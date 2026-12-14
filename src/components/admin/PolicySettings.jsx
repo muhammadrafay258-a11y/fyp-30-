@@ -6,13 +6,11 @@ import {
   removePrerequisiteRule,
   savePolicyChanges,
 } from "../../services/adminService";
-import { COMSATS_DEFAULT_POLICY } from "../../services/aimsStore";
 
-function PolicySettings({ store, adminName, onStoreUpdated }) {
+function PolicySettings({ store, onStoreUpdated }) {
   const activePolicy =
     store.policies.find((p) => p.id === store.activePolicyId) ||
-    store.policies[0] ||
-    COMSATS_DEFAULT_POLICY;
+    store.policies[0];
 
   const [subTab, setSubTab] = useState("rules");
   const [draft, setDraft] = useState(activePolicy);
@@ -22,8 +20,10 @@ function PolicySettings({ store, adminName, onStoreUpdated }) {
   const [feedback, setFeedback] = useState(null);
 
   useEffect(() => {
-    setDraft(JSON.parse(JSON.stringify(activePolicy)));
-  }, [activePolicy.id, store.policies]);
+    if (activePolicy) {
+      setDraft(JSON.parse(JSON.stringify(activePolicy)));
+    }
+  }, [activePolicy?.id, store.policies]);
 
   const handleFieldChange = (field, value) => {
     setDraft((prev) => ({ ...prev, [field]: value }));
@@ -52,10 +52,10 @@ function PolicySettings({ store, adminName, onStoreUpdated }) {
     }));
   };
 
-  const handleSavePolicy = (e) => {
+  const handleSavePolicy = async (e) => {
     e.preventDefault();
     setFeedback(null);
-    const res = savePolicyChanges(draft, adminName);
+    const res = await savePolicyChanges(draft);
     if (!res.ok) {
       setFeedback({ type: "error", text: res.error });
       return;
@@ -63,45 +63,34 @@ function PolicySettings({ store, adminName, onStoreUpdated }) {
     onStoreUpdated(res.store);
     setFeedback({
       type: "success",
-      text: `Policy "${draft.name}" saved. All attendance, GPA, and probation modules now follow these rules.`,
+      text: `Policy "${draft.name}" saved in PostgreSQL. All modules now follow these rules.`,
     });
   };
 
-  const handleRestoreComsats = () => {
-    const restored = {
-      ...COMSATS_DEFAULT_POLICY,
-      id: draft.id,
-      name: draft.name,
-    };
-    setDraft(restored);
-    setFeedback({
-      type: "info",
-      text: "Loaded COMSATS defaults into the form. Click Save Policy Settings to apply.",
-    });
-  };
-
-  const handlePresetSwitch = (presetId) => {
-    const res = activatePolicyPreset(presetId, adminName);
+  const handlePresetSwitch = async (presetId) => {
+    const res = await activatePolicyPreset(presetId);
     if (res.ok) {
       onStoreUpdated(res.store);
       setFeedback({ type: "success", text: "Active policy preset switched." });
+    } else {
+      setFeedback({ type: "error", text: res.error });
     }
   };
 
-  const handleCreatePreset = () => {
-    const res = createPolicyPreset(newPresetName, draft, adminName);
+  const handleCreatePreset = async () => {
+    const res = await createPolicyPreset(newPresetName, draft);
     if (!res.ok) {
       setFeedback({ type: "error", text: res.error });
       return;
     }
     setNewPresetName("");
     onStoreUpdated(res.store);
-    setFeedback({ type: "success", text: `Created and activated preset "${res.preset.name}".` });
+    setFeedback({ type: "success", text: `Created and activated preset "${newPresetName}".` });
   };
 
-  const handleAddPrerequisite = (e) => {
+  const handleAddPrerequisite = async (e) => {
     e.preventDefault();
-    const res = addPrerequisiteRule(courseCode, prereqCode, adminName);
+    const res = await addPrerequisiteRule(courseCode, prereqCode);
     if (!res.ok) {
       setFeedback({ type: "error", text: res.error });
       return;
@@ -113,13 +102,17 @@ function PolicySettings({ store, adminName, onStoreUpdated }) {
     });
   };
 
-  const handleRemovePrerequisite = (ruleId) => {
-    const res = removePrerequisiteRule(ruleId, adminName);
+  const handleRemovePrerequisite = async (ruleId) => {
+    const res = await removePrerequisiteRule(ruleId);
     if (res.ok) {
       onStoreUpdated(res.store);
       setFeedback({ type: "info", text: "Prerequisite rule removed." });
+    } else {
+      setFeedback({ type: "error", text: res.error });
     }
   };
+
+  if (!draft) return null;
 
   return (
     <div>
@@ -168,9 +161,6 @@ function PolicySettings({ store, adminName, onStoreUpdated }) {
                 <h2>University Policy Presets</h2>
                 <p>Switch active university rules or save a new policy preset.</p>
               </div>
-              <button type="button" className="btn-outline btn-sm" onClick={handleRestoreComsats}>
-                Restore COMSATS Defaults
-              </button>
             </div>
 
             <div className="form-grid">

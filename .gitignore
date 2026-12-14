@@ -1,6 +1,12 @@
 node_modules/
 dist/
+venv/
+**/venv/
 .env
 .env.*
 !.env.example
 .DS_Store
+__pycache__/
+*.pyc
+backend/notepad*
+.vscode/

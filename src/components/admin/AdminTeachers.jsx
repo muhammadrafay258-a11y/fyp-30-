@@ -6,13 +6,14 @@ import {
   toggleUserActiveStatus,
 } from "../../services/adminService";
 
-function AdminTeachers({ store, adminName, onStoreUpdated }) {
+function AdminTeachers({ store, onStoreUpdated }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [department, setDepartment] = useState("Software Engineering");
   const [password, setPassword] = useState("teacher123");
   const [selectedSectionIds, setSelectedSectionIds] = useState([]);
   const [feedback, setFeedback] = useState(null);
+  const [saving, setSaving] = useState(false);
 
   const teacherUsers = (store.users || []).filter((u) => u.role === "teacher");
   const teachers = store.teachers || [];
@@ -23,20 +24,19 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
     );
   };
 
-  const handleCreateTeacher = (e) => {
+  const handleCreateTeacher = async (e) => {
     e.preventDefault();
     setFeedback(null);
+    setSaving(true);
 
-    const res = createTeacherLogin(
-      {
-        name,
-        email,
-        department,
-        password,
-        sectionIds: selectedSectionIds,
-      },
-      adminName
-    );
+    const res = await createTeacherLogin({
+      name,
+      email,
+      department,
+      password,
+      sectionIds: selectedSectionIds,
+    });
+    setSaving(false);
 
     if (!res.ok) {
       setFeedback({ type: "error", text: res.error });
@@ -50,41 +50,42 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
     setSelectedSectionIds([]);
     setFeedback({
       type: "success",
-      text: `Teacher login created for ${res.teacher.name} (${res.teacher.email}). They can now log in to the Teacher Portal.`,
+      text: `Teacher login created for ${name} (${email}) and saved in PostgreSQL.`,
     });
   };
 
-  const handleToggleActive = (userId) => {
-    const res = toggleUserActiveStatus(userId, adminName);
+  const handleToggleActive = async (userId) => {
+    const res = await toggleUserActiveStatus(userId);
     if (res.ok) {
       onStoreUpdated(res.store);
       setFeedback({ type: "info", text: "Teacher account status updated." });
+    } else {
+      setFeedback({ type: "error", text: res.error });
     }
   };
 
-  const handleResetPassword = (user) => {
+  const handleResetPassword = async (user) => {
     const nextPass = window.prompt(
       `Enter a new password (min 6 characters) for ${user.name}:`,
       "teacher123"
     );
     if (nextPass === null) return;
-    const res = resetAccountPassword(user.id, nextPass, adminName);
+    const res = await resetAccountPassword(user.id, nextPass);
     if (!res.ok) {
       setFeedback({ type: "error", text: res.error });
       return;
     }
     onStoreUpdated(res.store);
-    setFeedback({
-      type: "success",
-      text: `Password updated for ${user.name}.`,
-    });
+    setFeedback({ type: "success", text: `Password updated for ${user.name}.` });
   };
 
-  const handleSectionAssign = (sectionId, teacherId) => {
-    const res = assignTeacherToSection(sectionId, teacherId, adminName);
+  const handleSectionAssign = async (sectionId, teacherId) => {
+    const res = await assignTeacherToSection(sectionId, teacherId);
     if (res.ok) {
       onStoreUpdated(res.store);
       setFeedback({ type: "success", text: "Section teacher assignment updated." });
+    } else {
+      setFeedback({ type: "error", text: res.error });
     }
   };
 
@@ -96,7 +97,6 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
         </div>
       )}
 
-      {/* Create & Assign Teacher Login */}
       <form className="panel" onSubmit={handleCreateTeacher}>
         <div className="panel-header">
           <div>
@@ -105,8 +105,8 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
               Create login credentials for a faculty member and optionally assign sections to them.
             </p>
           </div>
-          <button type="submit" className="btn-primary">
-            Create Teacher Login
+          <button type="submit" className="btn-primary" disabled={saving}>
+            {saving ? "Creating..." : "Create Teacher Login"}
           </button>
         </div>
 
@@ -155,7 +155,7 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
           </div>
         </div>
 
-        {store.sections.length > 0 && (
+        {(store.sections || []).length > 0 && (
           <div>
             <label
               style={{
@@ -202,7 +202,6 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
         )}
       </form>
 
-      {/* Existing Teacher Accounts */}
       <div className="panel">
         <div className="panel-header">
           <div>
@@ -226,7 +225,7 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
             <tbody>
               {teacherUsers.map((user) => {
                 const teacherProfile = teachers.find((t) => t.userId === user.id);
-                const assigned = store.sections.filter(
+                const assigned = (store.sections || []).filter(
                   (s) =>
                     (teacherProfile && s.teacherId === teacherProfile.id) ||
                     s.teacherName === user.name
@@ -238,7 +237,7 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
                       <strong>{user.name}</strong>
                     </td>
                     <td>{user.email}</td>
-                    <td>{user.department || teacherProfile?.department || "-"}</td>
+                    <td>{teacherProfile?.department || "-"}</td>
                     <td>
                       {assigned.length > 0
                         ? assigned.map((s) => `${s.courseCode} (${s.sectionName})`).join(", ")
@@ -277,7 +276,6 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
         </div>
       </div>
 
-      {/* Section to Teacher Mapping */}
       <div className="panel">
         <div className="panel-header">
           <div>
@@ -297,7 +295,7 @@ function AdminTeachers({ store, adminName, onStoreUpdated }) {
               </tr>
             </thead>
             <tbody>
-              {store.sections.map((sec) => (
+              {(store.sections || []).map((sec) => (
                 <tr key={sec.id}>
                   <td>
                     <strong>{sec.courseCode}</strong>

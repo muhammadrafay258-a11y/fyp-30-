@@ -1,18 +1,20 @@
 import { useState } from "react";
-import {
-  CSV_SCHEMAS,
-  commitCsvImport,
-  validateCsvImport,
-} from "../../services/adminService";
+import { commitCsvImport, validateCsvImport } from "../../services/adminService";
 
-function CsvImport({ store, adminName, onStoreUpdated }) {
-  const [dataType, setDataType] = useState("students");
+function CsvImport({ store, onStoreUpdated }) {
+  const schemas = store.csvSchemas || {};
+  const schemaKeys = Object.keys(schemas);
+  const [dataType, setDataType] = useState(schemaKeys[0] || "students");
   const [fileName, setFileName] = useState("");
   const [csvText, setCsvText] = useState("");
   const [validationReport, setValidationReport] = useState(null);
   const [feedback, setFeedback] = useState(null);
 
-  const schema = CSV_SCHEMAS[dataType];
+  const schema = schemas[dataType] || {
+    label: dataType,
+    requiredHeaders: [],
+    sampleCsv: "",
+  };
 
   const handleTypeChange = (nextType) => {
     setDataType(nextType);
@@ -56,9 +58,9 @@ function CsvImport({ store, adminName, onStoreUpdated }) {
     URL.revokeObjectURL(url);
   };
 
-  const handleValidate = () => {
+  const handleValidate = async () => {
     setFeedback(null);
-    const report = validateCsvImport(dataType, csvText);
+    const report = await validateCsvImport(dataType, csvText);
     if (!report.ok) {
       setValidationReport(null);
       setFeedback({ type: "error", text: report.error });
@@ -71,9 +73,9 @@ function CsvImport({ store, adminName, onStoreUpdated }) {
     });
   };
 
-  const handleConfirmImport = () => {
+  const handleConfirmImport = async () => {
     if (!validationReport) return;
-    const res = commitCsvImport(dataType, fileName, validationReport.rows, adminName);
+    const res = await commitCsvImport(dataType, fileName, validationReport.rows);
     if (!res.ok) {
       setFeedback({ type: "error", text: res.error });
       return;
@@ -84,7 +86,7 @@ function CsvImport({ store, adminName, onStoreUpdated }) {
     setFileName("");
     setFeedback({
       type: "success",
-      text: `Imported ${res.importedCount} ${schema.label} record(s)${
+      text: `Imported ${res.importedCount} ${schema.label} record(s) into PostgreSQL${
         res.skippedCount > 0 ? ` (${res.skippedCount} invalid row(s) skipped)` : ""
       }.`,
     });
@@ -118,7 +120,7 @@ function CsvImport({ store, adminName, onStoreUpdated }) {
           <div className="field-group">
             <label>1. Data Type</label>
             <select value={dataType} onChange={(e) => handleTypeChange(e.target.value)}>
-              {Object.entries(CSV_SCHEMAS).map(([key, item]) => (
+              {Object.entries(schemas).map(([key, item]) => (
                 <option key={key} value={key}>
                   {item.label}
                 </option>
@@ -183,7 +185,7 @@ function CsvImport({ store, adminName, onStoreUpdated }) {
           <div className="panel-header">
             <div>
               <h2>Validation Report</h2>
-              <p>Review each row before saving to the system.</p>
+              <p>Review each row before saving to PostgreSQL.</p>
             </div>
           </div>
 
@@ -220,7 +222,7 @@ function CsvImport({ store, adminName, onStoreUpdated }) {
         <div className="panel-header">
           <div>
             <h2>Import History</h2>
-            <p>Recent CSV imports committed by administrators.</p>
+            <p>Recent CSV imports committed to PostgreSQL.</p>
           </div>
         </div>
 

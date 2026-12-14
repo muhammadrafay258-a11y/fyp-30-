@@ -1,5 +1,5 @@
-import { Link, useNavigate } from "react-router-dom";
-import { clearUserSession, getUserSession } from "../services/authSession";
+import { Link } from "react-router-dom";
+import { useAimsSession } from "../services/authSession";
 
 function NavIcon({ id }) {
   switch (id) {
@@ -100,14 +100,8 @@ const MENUS = {
 };
 
 function Sidebar({ role, activeTab = "dashboard", onSelectTab }) {
-  const navigate = useNavigate();
   const items = MENUS[role] || [];
-  const session = getUserSession();
-
-  const handleLogout = () => {
-    clearUserSession();
-    navigate("/");
-  };
+  const { user, logout } = useAimsSession();
 
   return (
     <aside className="sidebar">
@@ -147,13 +141,13 @@ function Sidebar({ role, activeTab = "dashboard", onSelectTab }) {
       </nav>
 
       <div className="sidebar-footer">
-        {session?.name && (
+        {user?.name && (
           <div className="sidebar-user-card">
-            <p className="sidebar-user-name">{session.name}</p>
-            <p className="sidebar-user-meta">{session.identifier || role}</p>
+            <p className="sidebar-user-name">{user.name}</p>
+            <p className="sidebar-user-meta">{user.identifier || user.email || role}</p>
           </div>
         )}
-        <button type="button" onClick={handleLogout} className="logout-link">
+        <button type="button" onClick={logout} className="logout-link">
           Sign Out
         </button>
       </div>

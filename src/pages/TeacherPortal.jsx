@@ -2,55 +2,50 @@ import { useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar";
 import TeacherAttendance from "../components/teacher/TeacherAttendance";
 import TeacherGrades from "../components/teacher/TeacherGrades";
-import { getUserSession } from "../services/authSession";
-import {
-  loadTeacherWorkspace,
-  resetTeacherDemoData,
-} from "../services/teacherService";
+import { useAimsSession } from "../services/authSession";
+import { loadTeacherWorkspace } from "../services/teacherService";
 import "../styles/Dashboard.css";
 
 const BANNER_TONES = ["", "teal", "indigo", "amber"];
 
 function TeacherPortal() {
-  const session = getUserSession();
-  const teacherName = session?.name || "Laraib Saeed";
+  const { user } = useAimsSession();
+  const teacherName = user?.name || "Teacher";
 
   const [activeTab, setActiveTab] = useState("dashboard");
   const [sections, setSections] = useState([]);
   const [selectedSectionId, setSelectedSectionId] = useState("");
   const [attendanceSessions, setAttendanceSessions] = useState([]);
   const [assessments, setAssessments] = useState([]);
-  const [storageMode, setStorageMode] = useState("local-demo");
+  const [policy, setPolicy] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
-    loadTeacherWorkspace(session).then((data) => {
-      if (!active) return;
-      setSections(data.sections || []);
-      setSelectedSectionId(data.sections?.[0]?.id || "");
-      setAttendanceSessions(data.attendanceSessions || []);
-      setAssessments(data.assessments || []);
-      setStorageMode(data.mode || "local-demo");
-      setLoading(false);
-    });
+    loadTeacherWorkspace()
+      .then((data) => {
+        if (!active) return;
+        setSections(data.sections || []);
+        setSelectedSectionId(data.sections?.[0]?.id || "");
+        setAttendanceSessions(data.attendanceSessions || []);
+        setAssessments(data.assessments || []);
+        setPolicy(data.policy || null);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err.message);
+        setLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, [session?.identifier, session?.name]);
+  }, []);
 
   const openSectionAction = (sectionId, targetTab) => {
     setSelectedSectionId(sectionId);
     setActiveTab(targetTab);
-  };
-
-  const handleResetDemo = async () => {
-    resetTeacherDemoData();
-    const fresh = await loadTeacherWorkspace(session);
-    setSections(fresh.sections || []);
-    setAttendanceSessions(fresh.attendanceSessions || []);
-    setAssessments(fresh.assessments || []);
-    setSelectedSectionId(fresh.sections?.[0]?.id || "");
   };
 
   return (
@@ -65,25 +60,18 @@ function TeacherPortal() {
           </div>
 
           <div className="header-actions">
-            <span className={`mode-pill ${storageMode === "supabase" ? "connected" : ""}`}>
-              {storageMode === "supabase" ? "Supabase Connected" : "Local Store"}
-            </span>
-            {storageMode !== "supabase" && (
-              <button
-                type="button"
-                className="btn-outline btn-sm"
-                onClick={handleResetDemo}
-              >
-                Reset Demo Data
-              </button>
-            )}
+            <span className="mode-pill connected">FastAPI + PostgreSQL</span>
           </div>
         </header>
 
         <main className="dashboard-content">
           {loading ? (
             <div className="panel">
-              <p className="summary-text">Loading assigned sections...</p>
+              <p className="summary-text">Loading assigned sections from PostgreSQL...</p>
+            </div>
+          ) : error ? (
+            <div className="banner error">
+              <span>{error}</span>
             </div>
           ) : sections.length === 0 ? (
             <div className="panel">
@@ -185,6 +173,7 @@ function TeacherPortal() {
                   selectedSectionId={selectedSectionId}
                   onSelectSection={setSelectedSectionId}
                   attendanceSessions={attendanceSessions}
+                  policy={policy}
                   teacherName={teacherName}
                   onSessionsUpdated={setAttendanceSessions}
                 />
@@ -196,6 +185,7 @@ function TeacherPortal() {
                   selectedSectionId={selectedSectionId}
                   onSelectSection={setSelectedSectionId}
                   assessments={assessments}
+                  policy={policy}
                   teacherName={teacherName}
                   onAssessmentsUpdated={setAssessments}
                 />

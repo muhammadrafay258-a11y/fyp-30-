@@ -1,19 +1,18 @@
 import { useMemo, useState } from "react";
-import { getAdminStudentDirectory } from "../../services/adminService";
 
 function AdminStudents({ store }) {
-  const directory = useMemo(() => getAdminStudentDirectory(store), [store]);
+  const departments = store.departments || [];
+  const classes = store.classes || [];
+  const students = store.students || [];
 
   const [selectedDept, setSelectedDept] = useState("ALL");
   const [selectedClass, setSelectedClass] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedStudentId, setSelectedStudentId] = useState(
-    directory.students[0]?.id || ""
-  );
+  const [selectedStudentId, setSelectedStudentId] = useState(students[0]?.id || "");
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return directory.students.filter((stu) => {
+    return students.filter((stu) => {
       if (selectedDept !== "ALL" && stu.department !== selectedDept) return false;
       if (selectedClass !== "ALL" && stu.className !== selectedClass) return false;
       if (q) {
@@ -25,14 +24,14 @@ function AdminStudents({ store }) {
       }
       return true;
     });
-  }, [directory.students, selectedDept, selectedClass, searchQuery]);
+  }, [students, selectedDept, selectedClass, searchQuery]);
 
   const inspectedStudent = useMemo(
     () =>
-      directory.students.find((s) => s.id === selectedStudentId) ||
+      students.find((s) => s.id === selectedStudentId) ||
       filteredStudents[0] ||
       null,
-    [directory.students, filteredStudents, selectedStudentId]
+    [students, filteredStudents, selectedStudentId]
   );
 
   const handleDeptClick = (deptName) => {
@@ -46,7 +45,6 @@ function AdminStudents({ store }) {
 
   return (
     <div>
-      {/* Department Summary */}
       <div className="panel">
         <div className="panel-header">
           <div>
@@ -65,7 +63,7 @@ function AdminStudents({ store }) {
         </div>
 
         <div className="mini-grid">
-          {directory.departments.map((dept) => (
+          {departments.map((dept) => (
             <div
               key={dept.name}
               className={`mini-card clickable ${selectedDept === dept.name ? "active" : ""}`}
@@ -93,7 +91,6 @@ function AdminStudents({ store }) {
         </div>
       </div>
 
-      {/* Class Summary */}
       <div className="panel">
         <div className="panel-header">
           <div>
@@ -112,7 +109,7 @@ function AdminStudents({ store }) {
         </div>
 
         <div className="mini-grid">
-          {directory.classes.map((cls) => (
+          {classes.map((cls) => (
             <div
               key={cls.name}
               className={`mini-card clickable ${selectedClass === cls.name ? "active" : ""}`}
@@ -136,7 +133,6 @@ function AdminStudents({ store }) {
         </div>
       </div>
 
-      {/* Full Student Directory */}
       <div className="panel">
         <div className="panel-header">
           <div>
@@ -165,8 +161,8 @@ function AdminStudents({ store }) {
                 setSelectedClass("ALL");
               }}
             >
-              <option value="ALL">All Departments ({directory.students.length})</option>
-              {directory.departments.map((d) => (
+              <option value="ALL">All Departments ({students.length})</option>
+              {departments.map((d) => (
                 <option key={d.name} value={d.name}>
                   {d.name} ({d.studentCount})
                 </option>
@@ -181,7 +177,7 @@ function AdminStudents({ store }) {
               onChange={(e) => setSelectedClass(e.target.value)}
             >
               <option value="ALL">All Classes</option>
-              {directory.classes.map((c) => (
+              {classes.map((c) => (
                 <option key={c.name} value={c.name}>
                   {c.name} ({c.studentCount})
                 </option>
@@ -233,7 +229,7 @@ function AdminStudents({ store }) {
                       </span>
                     </td>
                     <td>
-                      {stu.semesterGpa.toFixed(2)} / {stu.priorCgpa.toFixed(2)}
+                      {Number(stu.semesterGpa).toFixed(2)} / {Number(stu.priorCgpa).toFixed(2)}
                     </td>
                     <td>
                       <span
@@ -265,7 +261,6 @@ function AdminStudents({ store }) {
         )}
       </div>
 
-      {/* Selected Student Detailed Academic Record */}
       {inspectedStudent && (
         <div className="panel">
           <div className="panel-header">
@@ -279,8 +274,8 @@ function AdminStudents({ store }) {
               </p>
             </div>
             <span className="badge info">
-              Prior CGPA: {inspectedStudent.priorCgpa.toFixed(2)} · Required GPA:{" "}
-              {inspectedStudent.requiredGpa.toFixed(2)}
+              Prior CGPA: {Number(inspectedStudent.priorCgpa).toFixed(2)} · Required GPA:{" "}
+              {Number(inspectedStudent.requiredGpa).toFixed(2)}
             </span>
           </div>
 
@@ -297,7 +292,7 @@ function AdminStudents({ store }) {
                 </tr>
               </thead>
               <tbody>
-                {inspectedStudent.courseDetails.map((cd) => (
+                {(inspectedStudent.courseDetails || []).map((cd) => (
                   <tr key={`${inspectedStudent.id}-${cd.courseCode}`}>
                     <td>
                       <strong>{cd.courseCode}</strong> — {cd.courseTitle}
@@ -325,7 +320,7 @@ function AdminStudents({ store }) {
             </table>
           </div>
 
-          {inspectedStudent.pastResults.length > 0 && (
+          {(inspectedStudent.pastResults || []).length > 0 && (
             <div>
               <h3 style={{ fontSize: "14px", marginBottom: "8px", color: "#334155" }}>
                 Completed Past Courses

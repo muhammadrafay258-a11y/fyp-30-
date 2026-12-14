@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   computeStudentAttendanceSummary,
-  getActiveTeacherPolicy,
   isWithinEditWindow,
   saveAttendanceSession,
 } from "../../services/teacherService";
@@ -11,6 +10,7 @@ function TeacherAttendance({
   selectedSectionId,
   onSelectSection,
   attendanceSessions,
+  policy,
   teacherName,
   onSessionsUpdated,
 }) {
@@ -19,7 +19,7 @@ function TeacherAttendance({
     [sections, selectedSectionId]
   );
 
-  const editWindowDays = Number(getActiveTeacherPolicy().attendanceEditWindowDays ?? 7);
+  const editWindowDays = Number(policy?.attendanceEditWindowDays ?? 7);
   const todayStr = new Date().toISOString().slice(0, 10);
   const [sessionDate, setSessionDate] = useState(todayStr);
   const [sessionType, setSessionType] = useState("Class");
@@ -266,7 +266,8 @@ function TeacherAttendance({
                   const summary = computeStudentAttendanceSummary(
                     stu.id,
                     sectionSessions,
-                    section.plannedSessions
+                    section.plannedSessions,
+                    policy
                   );
                   const badgeClass =
                     summary.statusLabel === "Short"
@@ -368,7 +369,7 @@ function TeacherAttendance({
                   const present = section.students.filter(
                     (stu) => sess.records?.[stu.id] === "Present"
                   ).length;
-                  const editable = isWithinEditWindow(sess.sessionDate);
+                  const editable = isWithinEditWindow(sess.sessionDate, policy);
                   const isBeingEdited = editingSessionId === sess.id;
 
                   return (

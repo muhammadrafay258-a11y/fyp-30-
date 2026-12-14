@@ -1,11 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  computeCGPA,
-  computeRequiredRemainingScore,
-  computeSemesterGPA,
-  getSortedGradeScale,
-  predictCoursePerformance,
-} from "../../services/academicRules";
+import { predictStudentCourse } from "../../services/studentService";
 
 const UNTAKEN_TYPES = ["Quiz", "Assignment", "Lab", "Mid-Term", "Project", "Final"];
 
@@ -78,34 +72,39 @@ function buildDefaultUntaken(coursePred) {
 }
 
 function StudentGpaCalculator({
+  studentId,
   currentCourseResults,
   coursePredictions,
   predictedSemesterGpaResult,
-  attendanceSummaries,
+  pastCgpaResult,
   pastResults,
   policy,
 }) {
   const [mode, setMode] = useState("predictor");
 
-  const gradeOptions = useMemo(
-    () => getSortedGradeScale(policy).map((g) => g.grade),
+  const sortedScale = useMemo(
+    () => [...(policy?.gradeScale || [])].sort((a, b) => Number(b.minPct) - Number(a.minPct)),
     [policy]
   );
+  const gradeOptions = useMemo(() => sortedScale.map((g) => g.grade), [sortedScale]);
+  const pointsByGrade = useMemo(
+    () => new Map(sortedScale.map((g) => [g.grade.toUpperCase(), Number(g.gradePoints)])),
+    [sortedScale]
+  );
 
-  // Selected course for detailed Mid-Semester Prediction
   const [selectedCourseCode, setSelectedCourseCode] = useState(
     coursePredictions[0]?.courseCode || ""
   );
   const [targetGrade, setTargetGrade] = useState(gradeOptions[0] || "A");
   const [untakenByCourse, setUntakenByCourse] = useState({});
+  const [liveCoursePredsByCode, setLiveCoursePredsByCode] = useState({});
+  const [targetAdvice, setTargetAdvice] = useState(null);
 
-  // Quick add untaken assessment form
   const [newType, setNewType] = useState("Quiz");
   const [newTitle, setNewTitle] = useState("");
   const [newTotal, setNewTotal] = useState("20");
   const [newWeight, setNewWeight] = useState("5");
 
-  // Calculator What-If state
   const [simulatedGrades, setSimulatedGrades] = useState({});
 
   useEffect(() => {
@@ -131,66 +130,98 @@ function StudentGpaCalculator({
       defaults[cp.courseCode] = buildDefaultUntaken(cp);
     });
     setUntakenByCourse(defaults);
+    setLiveCoursePredsByCode({});
   }, [coursePredictions]);
 
-  const pastCgpaResult = useMemo(() => computeCGPA(pastResults, policy), [pastResults, policy]);
-
-  // Live predictions across all courses factoring in any custom untaken assessments
-  const liveCoursePredictions = useMemo(() => {
-    const attByCode = new Map((attendanceSummaries || []).map((a) => [a.courseCode, a.pct]));
-    return (coursePredictions || []).map((cp) => {
-      const untaken = untakenByCourse[cp.courseCode] || [];
-      const freshPred = predictCoursePerformance({
-        assessments: cp.assessments || [],
-        untakenAssessments: untaken,
-        attendancePct: attByCode.get(cp.courseCode) ?? 100,
-        priorCgpa: pastCgpaResult.gpa,
-        policy,
-      });
-      return {
-        ...cp,
-        ...freshPred,
-        grade: freshPred.predictedGrade,
-        percentage: freshPred.predictedPct,
-        status: freshPred.hasData ? "completed" : "incomplete",
-      };
-    });
-  }, [coursePredictions, untakenByCourse, attendanceSummaries, pastCgpaResult.gpa, policy]);
-
-  const livePredictedSemGpa = useMemo(
-    () => computeSemesterGPA(liveCoursePredictions, policy),
-    [liveCoursePredictions, policy]
+  const selectedCourseBase = useMemo(
+    () =>
+      coursePredictions.find((c) => c.courseCode === selectedCourseCode) ||
+      coursePredictions[0] ||
+      null,
+    [coursePredictions, selectedCourseCode]
   );
 
-  const predictedOverallCgpa = useMemo(
+  // Ask FastAPI backend to evaluate updated prediction when untaken items or target grade change
+  useEffect(() => {
+    if (!studentId || !selectedCourseBase?.courseCode || !selectedCourseBase.hasData) {
+      setTargetAdvice(null);
+      return;
+    }
+    let active = true;
+    const untaken = untakenByCourse[selectedCourseBase.courseCode] || [];
+    predictStudentCourse({
+      studentId,
+      courseCode: selectedCourseBase.courseCode,
+      untakenAssessments: untaken,
+      targetGrade,
+    })
+      .then((res) => {
+        if (!active) return;
+        setLiveCoursePredsByCode((prev) => ({
+          ...prev,
+          [selectedCourseBase.courseCode]: res.prediction,
+        }));
+        setTargetAdvice(res.targetAdvice);
+      })
+      .catch(() => {
+        if (active) setTargetAdvice(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [studentId, selectedCourseBase, untakenByCourse, targetGrade]);
+
+  const mergedPredictions = useMemo(
     () =>
-      computeCGPA(
-        [
-          ...pastResults,
-          ...liveCoursePredictions.filter((c) => c.status === "completed"),
-        ],
-        policy
-      ),
-    [pastResults, liveCoursePredictions, policy]
+      coursePredictions.map((cp) => {
+        const override = liveCoursePredsByCode[cp.courseCode];
+        if (!override) return cp;
+        return {
+          ...cp,
+          ...override,
+          grade: override.predictedGrade,
+          percentage: override.predictedPct,
+          status: override.hasData ? "completed" : "incomplete",
+        };
+      }),
+    [coursePredictions, liveCoursePredsByCode]
   );
 
   const selectedCoursePred = useMemo(
     () =>
-      liveCoursePredictions.find((c) => c.courseCode === selectedCourseCode) ||
-      liveCoursePredictions[0] ||
+      mergedPredictions.find((c) => c.courseCode === selectedCourseCode) ||
+      mergedPredictions[0] ||
       null,
-    [liveCoursePredictions, selectedCourseCode]
+    [mergedPredictions, selectedCourseCode]
   );
 
-  const targetAdvice = useMemo(() => {
-    if (!selectedCoursePred || !selectedCoursePred.hasData) return null;
-    return computeRequiredRemainingScore({
-      weightedScoreSoFar: selectedCoursePred.weightedScoreSoFar,
-      assessedWeight: selectedCoursePred.assessedWeight,
-      targetGrade,
-      policy,
+  const livePredictedSemGpa = useMemo(() => {
+    let qp = 0;
+    let cr = 0;
+    mergedPredictions.forEach((c) => {
+      if (c.hasData && c.predictedGradePoints !== null && c.creditHours > 0) {
+        qp += Number(c.predictedGradePoints) * Number(c.creditHours);
+        cr += Number(c.creditHours);
+      }
     });
-  }, [selectedCoursePred, targetGrade, policy]);
+    return cr > 0 ? Number((qp / cr).toFixed(2)) : predictedSemesterGpaResult.gpa;
+  }, [mergedPredictions, predictedSemesterGpaResult.gpa]);
+
+  const predictedOverallCgpa = useMemo(() => {
+    const baseQp = Number(pastCgpaResult.totalQualityPoints || 0);
+    const baseCr = Number(pastCgpaResult.totalCredits || 0);
+    let addQp = 0;
+    let addCr = 0;
+    mergedPredictions.forEach((c) => {
+      if (c.hasData && c.predictedGradePoints !== null && c.creditHours > 0) {
+        addQp += Number(c.predictedGradePoints) * Number(c.creditHours);
+        addCr += Number(c.creditHours);
+      }
+    });
+    const totCr = baseCr + addCr;
+    return totCr > 0 ? Number(((baseQp + addQp) / totCr).toFixed(2)) : 0;
+  }, [pastCgpaResult, mergedPredictions]);
 
   const handleAddUntaken = (e) => {
     e.preventDefault();
@@ -221,35 +252,30 @@ function StudentGpaCalculator({
     }));
   };
 
-  // Calculator mode computations
-  const activeCurrentEntries = useMemo(
-    () =>
-      currentCourseResults.map((c) => {
-        const chosenGrade = simulatedGrades[c.courseCode];
-        if (chosenGrade) {
-          return { ...c, grade: chosenGrade, status: "completed" };
-        }
-        return { ...c, status: "incomplete" };
-      }),
-    [currentCourseResults, simulatedGrades]
-  );
+  // Interactive What-If Calculator breakdown
+  const semesterBreakdown = useMemo(() => {
+    let qpTotal = 0;
+    let crTotal = 0;
+    const rows = currentCourseResults.map((c) => {
+      const chosen = simulatedGrades[c.courseCode];
+      const gp = chosen ? pointsByGrade.get(chosen.toUpperCase()) ?? null : null;
+      if (gp !== null && c.creditHours > 0) {
+        const qp = gp * c.creditHours;
+        qpTotal += qp;
+        crTotal += c.creditHours;
+        return { ...c, included: true, gradePoints: gp, qualityPoints: qp };
+      }
+      return { ...c, included: false, gradePoints: null, qualityPoints: null };
+    });
+    const gpa = crTotal > 0 ? Number((qpTotal / crTotal).toFixed(2)) : 0;
+    return { gpa, totalCredits: crTotal, totalQualityPoints: qpTotal, rows };
+  }, [currentCourseResults, simulatedGrades, pointsByGrade]);
 
-  const semesterResult = useMemo(
-    () => computeSemesterGPA(activeCurrentEntries, policy),
-    [activeCurrentEntries, policy]
-  );
-
-  const simulatedOverallCgpa = useMemo(
-    () =>
-      computeCGPA(
-        [
-          ...pastResults,
-          ...activeCurrentEntries.filter((c) => c.status === "completed"),
-        ],
-        policy
-      ),
-    [pastResults, activeCurrentEntries, policy]
-  );
+  const simulatedOverallCgpa = useMemo(() => {
+    const totCr = Number(pastCgpaResult.totalCredits || 0) + semesterBreakdown.totalCredits;
+    const totQp = Number(pastCgpaResult.totalQualityPoints || 0) + semesterBreakdown.totalQualityPoints;
+    return totCr > 0 ? Number((totQp / totCr).toFixed(2)) : 0;
+  }, [pastCgpaResult, semesterBreakdown]);
 
   const handleResetToActual = () => {
     const reset = {};
@@ -283,39 +309,32 @@ function StudentGpaCalculator({
           <div className="dashboard-cards">
             <div className="dashboard-card">
               <h3>Predicted Semester GPA</h3>
-              <h2>
-                {(livePredictedSemGpa.totalCredits > 0
-                  ? livePredictedSemGpa.gpa
-                  : predictedSemesterGpaResult.gpa
-                ).toFixed(2)}
-              </h2>
-              <p>Based on mid-semester marks &amp; auto-estimated remaining assessments</p>
+              <h2>{livePredictedSemGpa.toFixed(2)}</h2>
+              <p>Calculated by FastAPI from mid-semester marks</p>
             </div>
 
             <div className="dashboard-card">
               <h3>Projected Overall CGPA</h3>
-              <h2>{predictedOverallCgpa.gpa.toFixed(2)}</h2>
+              <h2>{predictedOverallCgpa.toFixed(2)}</h2>
               <p>Includes {pastCgpaResult.totalCredits} prior completed credits</p>
             </div>
 
             <div className="dashboard-card">
               <h3>Courses with Marks</h3>
               <h2>
-                {liveCoursePredictions.filter((c) => c.hasData).length} /{" "}
-                {liveCoursePredictions.length}
+                {mergedPredictions.filter((c) => c.hasData).length} / {mergedPredictions.length}
               </h2>
-              <p>Updates automatically as teachers enter marks</p>
+              <p>Live from PostgreSQL assessments</p>
             </div>
           </div>
 
-          {/* Per-Course Predictions Overview */}
           <div className="panel">
             <div className="panel-header">
               <div>
                 <h2>Predicted Course Grades (Mid-Semester)</h2>
                 <p>
-                  Untaken quizzes, assignments, and exams are auto-estimated from your current
-                  marks and trend. Click any course to inspect details.
+                  Untaken quizzes, assignments, and exams are auto-estimated by the backend. Click
+                  any course to inspect or add untaken items.
                 </p>
               </div>
             </div>
@@ -333,7 +352,7 @@ function StudentGpaCalculator({
                   </tr>
                 </thead>
                 <tbody>
-                  {liveCoursePredictions.map((cp) => (
+                  {mergedPredictions.map((cp) => (
                     <tr
                       key={cp.courseCode}
                       onClick={() => setSelectedCourseCode(cp.courseCode)}
@@ -384,7 +403,6 @@ function StudentGpaCalculator({
             </div>
           </div>
 
-          {/* Detailed Course Predictor: Entered vs Auto-Estimated Untaken Assessments */}
           {selectedCoursePred && (
             <div className="panel">
               <div className="panel-header">
@@ -393,8 +411,8 @@ function StudentGpaCalculator({
                     Assessment Breakdown &amp; Auto-Prediction — {selectedCoursePred.courseCode}
                   </h2>
                   <p>
-                    See your actual marks alongside auto-estimated scores for untaken assessments
-                    (e.g., Quiz 3, Quiz 4, Lab, Final).
+                    Entered marks from PostgreSQL alongside auto-estimated scores for untaken
+                    assessments (e.g., Quiz 3, Quiz 4, Lab, Final).
                   </p>
                 </div>
 
@@ -403,7 +421,7 @@ function StudentGpaCalculator({
                     value={selectedCoursePred.courseCode}
                     onChange={(e) => setSelectedCourseCode(e.target.value)}
                   >
-                    {liveCoursePredictions.map((cp) => (
+                    {mergedPredictions.map((cp) => (
                       <option key={cp.courseCode} value={cp.courseCode}>
                         {cp.courseCode} — {cp.courseTitle}
                       </option>
@@ -416,8 +434,7 @@ function StudentGpaCalculator({
                 <div className="banner info">
                   <span>
                     No marks have been entered for <strong>{selectedCoursePred.courseCode}</strong>{" "}
-                    yet. Predictions will appear as soon as your teacher saves at least one quiz,
-                    assignment, or exam.
+                    yet. Predictions will appear once your teacher saves an assessment.
                   </span>
                 </div>
               ) : (
@@ -459,7 +476,7 @@ function StudentGpaCalculator({
                           </tr>
                         ))}
 
-                        {selectedCoursePred.estimatedAssessments.map((est) => (
+                        {(selectedCoursePred.estimatedAssessments || []).map((est) => (
                           <tr key={est.id} style={{ background: "#fafbff" }}>
                             <td>
                               <strong>{est.title}</strong>
@@ -493,7 +510,6 @@ function StudentGpaCalculator({
                     </table>
                   </div>
 
-                  {/* Add Untaken Assessment to Auto-Estimate */}
                   <form
                     onSubmit={handleAddUntaken}
                     className="form-grid"
@@ -549,7 +565,6 @@ function StudentGpaCalculator({
                     </div>
                   </form>
 
-                  {/* Target Grade Advisor */}
                   <div
                     className="banner info"
                     style={{ marginTop: "14px", marginBottom: 0, alignItems: "center" }}
@@ -591,20 +606,20 @@ function StudentGpaCalculator({
           <div className="dashboard-cards">
             <div className="dashboard-card">
               <h3>Semester GPA</h3>
-              <h2>{semesterResult.gpa.toFixed(2)}</h2>
-              <p>{semesterResult.totalCredits} credit hours counted</p>
+              <h2>{semesterBreakdown.gpa.toFixed(2)}</h2>
+              <p>{semesterBreakdown.totalCredits} credit hours counted</p>
             </div>
 
             <div className="dashboard-card">
               <h3>Prior CGPA</h3>
-              <h2>{pastCgpaResult.gpa.toFixed(2)}</h2>
+              <h2>{Number(pastCgpaResult.gpa || 0).toFixed(2)}</h2>
               <p>{pastCgpaResult.totalCredits} completed credit hours</p>
             </div>
 
             <div className="dashboard-card">
               <h3>Projected Overall CGPA</h3>
-              <h2>{simulatedOverallCgpa.gpa.toFixed(2)}</h2>
-              <p>{simulatedOverallCgpa.totalCredits} total credits (with repeat rule)</p>
+              <h2>{simulatedOverallCgpa.toFixed(2)}</h2>
+              <p>Combined prior + current semester</p>
             </div>
           </div>
 
@@ -635,7 +650,7 @@ function StudentGpaCalculator({
                   </tr>
                 </thead>
                 <tbody>
-                  {semesterResult.breakdown.map((row) => (
+                  {semesterBreakdown.rows.map((row) => (
                     <tr key={row.courseCode}>
                       <td>
                         <strong>{row.courseCode}</strong> — {row.courseTitle}
@@ -682,7 +697,7 @@ function StudentGpaCalculator({
               </div>
             </div>
 
-            {pastCgpaResult.breakdown.length === 0 ? (
+            {(pastCgpaResult.breakdown || pastResults || []).length === 0 ? (
               <p className="summary-text">No completed semester results available yet.</p>
             ) : (
               <div className="table-wrap">
@@ -698,7 +713,7 @@ function StudentGpaCalculator({
                     </tr>
                   </thead>
                   <tbody>
-                    {pastCgpaResult.breakdown.map((item) => (
+                    {(pastCgpaResult.breakdown || []).map((item) => (
                       <tr key={`${item.term}-${item.courseCode}`}>
                         <td>{item.term}</td>
                         <td>
@@ -710,8 +725,8 @@ function StudentGpaCalculator({
                             {item.grade}
                           </span>
                         </td>
-                        <td>{item.gradePoints.toFixed(2)}</td>
-                        <td>{item.qualityPoints.toFixed(2)}</td>
+                        <td>{Number(item.gradePoints || 0).toFixed(2)}</td>
+                        <td>{Number(item.qualityPoints || 0).toFixed(2)}</td>
                       </tr>
                     ))}
                   </tbody>

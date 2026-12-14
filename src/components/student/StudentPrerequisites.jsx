@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   checkPlannedCourseEligibility,
   simulateDropCourse,
@@ -6,7 +6,6 @@ import {
 
 function StudentPrerequisites({
   courses,
-  prerequisites,
   enrolledCourses,
   pastResults,
 }) {
@@ -20,10 +19,8 @@ function StudentPrerequisites({
     courses.find((c) => c.code === "CSC312")?.code || courses[0]?.code || ""
   );
 
-  const dropImpact = useMemo(
-    () => simulateDropCourse(dropCourseCode),
-    [dropCourseCode, prerequisites, courses]
-  );
+  const [dropImpact, setDropImpact] = useState({ directDependents: [], allAffected: [], chains: [] });
+  const [planCheck, setPlanCheck] = useState({ eligible: true, requiredPrereqs: [], missingPrereqs: [] });
 
   const passedCourseCodes = useMemo(() => {
     const passedPast = (pastResults || [])
@@ -33,10 +30,31 @@ function StudentPrerequisites({
     return Array.from(new Set([...passedPast, ...current]));
   }, [pastResults, enrolledCourses]);
 
-  const planCheck = useMemo(
-    () => checkPlannedCourseEligibility(planCourseCode, passedCourseCodes),
-    [planCourseCode, passedCourseCodes, prerequisites]
-  );
+  useEffect(() => {
+    if (!dropCourseCode) return;
+    let active = true;
+    simulateDropCourse(dropCourseCode)
+      .then((res) => {
+        if (active && res) setDropImpact(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [dropCourseCode]);
+
+  useEffect(() => {
+    if (!planCourseCode) return;
+    let active = true;
+    checkPlannedCourseEligibility(planCourseCode, passedCourseCodes)
+      .then((res) => {
+        if (active && res) setPlanCheck(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [planCourseCode, passedCourseCodes]);
 
   const selectedCourseObj = courses.find((c) => c.code === dropCourseCode);
 

@@ -11,6 +11,7 @@ function TeacherGrades({
   selectedSectionId,
   onSelectSection,
   assessments,
+  policy,
   teacherName,
   onAssessmentsUpdated,
 }) {
@@ -276,7 +277,7 @@ function TeacherGrades({
                   const isValidNum =
                     hasValue && !Number.isNaN(numVal) && numVal >= 0 && numVal <= numericTotal && numericTotal > 0;
                   const pct = isValidNum ? ((numVal / numericTotal) * 100).toFixed(1) : null;
-                  const gradeInfo = pct !== null ? getGradeFromPercentage(pct) : { grade: "-" };
+                  const gradeInfo = pct !== null ? getGradeFromPercentage(pct, policy) : { grade: "-" };
 
                   return (
                     <tr key={stu.id}>
@@ -459,7 +460,7 @@ function TeacherGrades({
                   const currentPct =
                     assessedWeight > 0 ? ((earnedWeight / assessedWeight) * 100).toFixed(1) : null;
                   const gradeInfo =
-                    currentPct !== null ? getGradeFromPercentage(currentPct) : { grade: "-" };
+                    currentPct !== null ? getGradeFromPercentage(currentPct, policy) : { grade: "-" };
 
                   return (
                     <tr key={stu.id}>

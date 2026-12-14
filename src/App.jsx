@@ -1,5 +1,6 @@
-
 import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { AuthSessionProvider } from "./services/authSession";
+import ProtectedRoute from "./components/ProtectedRoute";
 
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -10,21 +11,41 @@ import AdminPortal from "./pages/AdminPortal";
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
+    <AuthSessionProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<Login />} />
+          <Route path="/register" element={<Register />} />
 
-        <Route path="/" element={<Login />} />
+          <Route
+            path="/student"
+            element={
+              <ProtectedRoute allowedRoles={["student"]}>
+                <StudentPortal />
+              </ProtectedRoute>
+            }
+          />
 
-        <Route path="/register" element={<Register />} />
+          <Route
+            path="/teacher"
+            element={
+              <ProtectedRoute allowedRoles={["teacher"]}>
+                <TeacherPortal />
+              </ProtectedRoute>
+            }
+          />
 
-        <Route path="/student" element={<StudentPortal />} />
-
-        <Route path="/teacher" element={<TeacherPortal />} />
-
-        <Route path="/admin" element={<AdminPortal />} />
-
-      </Routes>
-    </BrowserRouter>
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute allowedRoles={["admin"]}>
+                <AdminPortal />
+              </ProtectedRoute>
+            }
+          />
+        </Routes>
+      </BrowserRouter>
+    </AuthSessionProvider>
   );
 }
 
