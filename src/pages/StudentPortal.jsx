@@ -4,6 +4,7 @@ import StudentAttendance from "../components/student/StudentAttendance";
 import StudentGpaCalculator from "../components/student/StudentGpaCalculator";
 import StudentPrerequisites from "../components/student/StudentPrerequisites";
 import StudentProbation from "../components/student/StudentProbation";
+import InputField from "../components/InputField";
 import { useAimsSession } from "../services/authSession";
 import {
   getStudentDashboardData,
@@ -21,7 +22,7 @@ function getStatusBadgeClass(status) {
 }
 
 function StudentPortal() {
-  const { user } = useAimsSession();
+  const { user, linkExistingStudentProfile } = useAimsSession();
 
   const [activeTab, setActiveTab] = useState("dashboard");
   const [selectedStudentId, setSelectedStudentId] = useState(user?.studentId || "");
@@ -32,6 +33,10 @@ function StudentPortal() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [linkRegNo, setLinkRegNo] = useState("");
+  const [linkError, setLinkError] = useState("");
+  const [linkSuccess, setLinkSuccess] = useState("");
+  const [linkingProfile, setLinkingProfile] = useState(false);
   const [courseDropImpact, setCourseDropImpact] = useState(null);
   const [targetAdvice, setTargetAdvice] = useState(null);
 
@@ -109,6 +114,22 @@ function StudentPortal() {
   const handleOpenCourse = (courseCode) => {
     setSelectedCourseCode(courseCode);
     setCourseDetailTab("attendance");
+  };
+
+  const handleLinkStudentProfile = async (event) => {
+    event.preventDefault();
+    setLinkError("");
+    setLinkSuccess("");
+    setLinkingProfile(true);
+    const result = await linkExistingStudentProfile(linkRegNo.trim());
+    setLinkingProfile(false);
+    if (!result.ok) {
+      setLinkError(result.error);
+      return;
+    }
+    setLinkRegNo("");
+    setSelectedStudentId(result.user.studentId);
+    setLinkSuccess("Student record linked. Your academic data is loading.");
   };
 
   const student = data?.student || null;
@@ -218,6 +239,28 @@ function StudentPortal() {
                   {attendanceSummaries.length === 0 ? (
                     <div className="panel">
                       <p className="summary-text">You are not enrolled in any courses this semester.</p>
+                      {user?.role === "student" && (
+                        <div style={{ maxWidth: "520px", marginTop: "20px" }}>
+                          <h2 style={{ fontSize: "18px", marginBottom: "8px" }}>Link your academic record</h2>
+                          <p className="summary-text">
+                            Enter your university registration number. For security, your verified Clerk email
+                            must also match the email on that student record.
+                          </p>
+                          <form onSubmit={handleLinkStudentProfile}>
+                            <InputField
+                              label="University Registration Number"
+                              placeholder="e.g. CIIT/FA24-BSE-099/WAH"
+                              value={linkRegNo}
+                              onChange={(event) => setLinkRegNo(event.target.value)}
+                            />
+                            {linkError && <div className="auth-alert error">{linkError}</div>}
+                            {linkSuccess && <div className="auth-alert success">{linkSuccess}</div>}
+                            <button type="submit" className="login-btn" disabled={linkingProfile}>
+                              {linkingProfile ? "Linking..." : "Link Student Record"}
+                            </button>
+                          </form>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="course-grid">

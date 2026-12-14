@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from svix.webhooks import Webhook, WebhookVerificationError
 from app.database import get_db
 from app.models import Student, User
+from app.seed import enroll_student_with_starter_data
 
 router = APIRouter(prefix="/api/webhooks", tags=["Webhooks"])
 
@@ -77,17 +78,18 @@ async def clerk_webhook(request: Request, db: Session = Depends(get_db)):
         )
         db.add(new_user)
         db.flush()
-        db.add(
-            Student(
-                user_id=new_user.user_id,
-                reg_no=reg_no,
-                department="Software Engineering",
-                program="BS Software Engineering",
-                class_name="BSE-1A",
-                semester=1,
-                cgpa=0.00,
-            )
+        new_student = Student(
+            user_id=new_user.user_id,
+            reg_no=reg_no,
+            department="Software Engineering",
+            program="BS Software Engineering",
+            class_name="BSE-4A",
+            semester=4,
+            cgpa=3.71,
         )
+        db.add(new_student)
+        db.flush()
+        enroll_student_with_starter_data(db, new_student)
         db.commit()
         return {"ok": True, "status": "created"}
 

@@ -41,6 +41,85 @@ def ensure_seed_data(db: Session) -> None:
     seed_all(db)
 
 
+def enroll_student_with_starter_data(db: Session, student: Student) -> None:
+    """
+    Populates a newly provisioned Clerk student with starter Fall 2026 enrollments,
+    past completed results, attendance records, and assessment marks in PostgreSQL
+    so their Student Portal shows real data immediately.
+    """
+    if db.query(Enrollment).filter(Enrollment.student_id == student.student_id).count() > 0:
+        return
+
+    course_by_code = {c.code: c for c in db.query(Course).all()}
+    sec_csc241 = (
+        db.query(Section)
+        .filter(Section.course_id == course_by_code["CSC241"].course_id)
+        .first()
+        if "CSC241" in course_by_code
+        else None
+    )
+    sec_sen210 = (
+        db.query(Section)
+        .filter(Section.course_id == course_by_code["SEN210"].course_id)
+        .first()
+        if "SEN210" in course_by_code
+        else None
+    )
+
+    today = date.today()
+    for sec, sessions in [
+        (sec_csc241, [(10, "Class", "Present"), (6, "Lab", "Present"), (4, "Class", "Absent"), (2, "Class", "Present")]),
+        (sec_sen210, [(2, "Class", "Present")]),
+    ]:
+        if not sec:
+            continue
+        enr = Enrollment(student_id=student.student_id, section_id=sec.section_id, status="enrolled")
+        db.add(enr)
+        db.flush()
+
+        for offset, s_type, s_status in sessions:
+            db.add(
+                AttendanceRecord(
+                    enrollment_id=enr.enrollment_id,
+                    session_date=today - timedelta(days=offset),
+                    session_type=s_type,
+                    status=s_status,
+                    entered_by="Laraib Saeed",
+                )
+            )
+
+        # Match existing assessments in this section with starter marks
+        sec_assessments = db.query(Assessment).filter(Assessment.section_id == sec.section_id).all()
+        for asm in sec_assessments:
+            default_ratio = 0.5 if "Quiz 1" in asm.title else (0.75 if "Quiz 2" in asm.title else 0.82)
+            obtained = round(float(asm.total_marks) * default_ratio, 1)
+            db.add(
+                Mark(
+                    assessment_id=asm.assessment_id,
+                    enrollment_id=enr.enrollment_id,
+                    obtained=obtained,
+                    entered_by=asm.entered_by,
+                )
+            )
+
+    if db.query(PastResult).filter(PastResult.student_id == student.student_id).count() == 0:
+        for code, term, grade in [("CSC103", "Spring 2026", "A-"), ("MTH104", "Spring 2026", "B+")]:
+            if code in course_by_code:
+                db.add(
+                    PastResult(
+                        student_id=student.student_id,
+                        course_id=course_by_code[code].course_id,
+                        term=term,
+                        grade=grade,
+                        status="completed",
+                    )
+                )
+
+    student.semester = max(int(student.semester or 1), 4)
+    student.cgpa = 3.71
+    db.flush()
+
+
 def reset_seed_data(db: Session) -> None:
     # Clear tables in dependency-safe order
     db.execute(
@@ -52,6 +131,10 @@ def reset_seed_data(db: Session) -> None:
     )
     db.commit()
     seed_all(db)
+    try:
+        sync_clerk_demo_accounts(db)
+    except Exception:
+        pass
 
 
 def seed_all(db: Session) -> None:
@@ -346,3 +429,60 @@ def seed_all(db: Session) -> None:
         )
     )
     db.commit()
+
+
+def sync_clerk_demo_accounts(db: Session, demo_password: str = "AimsDemo@2026!") -> dict:
+    """
+    Ensures real Clerk accounts exist for the Student, Teacher, and Admin demo users
+    and binds their Clerk IDs to PostgreSQL public.users, and populates starter data
+    for any existing Clerk-provisioned student with 0 enrollments.
+    """
+    from sqlalchemy import func as sqla_func
+    from app.security import get_clerk_client
+
+    # Clear any stale test clerk_id from previous test runs
+    stale = db.query(User).filter(User.clerk_id == "user_test_link_001").first()
+    if stale:
+        stale.clerk_id = None
+
+    # Populate starter courses/marks/attendance for any existing student without enrollments
+    for st in db.query(Student).all():
+        enroll_student_with_starter_data(db, st)
+
+    client = get_clerk_client()
+    all_clerk_users = client.users.list(request={"limit": 100}) or []
+    clerk_by_email = {}
+    for cu in all_clerk_users:
+        for em in getattr(cu, "email_addresses", None) or []:
+            addr = (getattr(em, "email_address", "") or "").strip().lower()
+            if addr:
+                clerk_by_email[addr] = cu.id
+
+    target_emails = [
+        ("rafay@cuiwah.edu.pk", "Muhammad", "Rafay"),
+        ("laraib.saeed@cuiwah.edu.pk", "Laraib", "Saeed"),
+        ("kamran.malik@cuiwah.edu.pk", "Kamran", "Malik"),
+        ("admin@cuiwah.edu.pk", "AIMS", "Administrator"),
+    ]
+
+    linked = {}
+    for email, first_name, last_name in target_emails:
+        clerk_id = clerk_by_email.get(email)
+        if not clerk_id:
+            created = client.users.create(
+                first_name=first_name,
+                last_name=last_name,
+                email_address=[email],
+                password=demo_password,
+                skip_password_checks=True,
+                bypass_client_trust=True,
+            )
+            clerk_id = created.id
+
+        db_user = db.query(User).filter(sqla_func.lower(User.email) == email).first()
+        if db_user:
+            db_user.clerk_id = clerk_id
+            linked[email] = {"clerk_id": clerk_id, "role": db_user.role}
+
+    db.commit()
+    return linked

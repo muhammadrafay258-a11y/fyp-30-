@@ -82,6 +82,26 @@ export function AuthSessionProvider({ children }) {
     [getToken, clerkUser]
   );
 
+  const linkExistingStudentProfile = useCallback(
+    async (regNo) => {
+      setAuthError("");
+      try {
+        setClerkTokenGetter(() => getToken());
+        const profile = await apiRequest("/api/auth/link-student", {
+          method: "POST",
+          body: { regNo },
+        });
+        setDbUser(profile);
+        setNeedsProvisioning(false);
+        return { ok: true, user: profile };
+      } catch (err) {
+        setAuthError(err.message);
+        return { ok: false, error: err.message };
+      }
+    },
+    [getToken]
+  );
+
   const logout = useCallback(async () => {
     setDbUser(null);
     setNeedsProvisioning(false);
@@ -99,6 +119,7 @@ export function AuthSessionProvider({ children }) {
     error: authError,
     refreshProfile: loadDbProfile,
     provisionStudentProfile,
+    linkExistingStudentProfile,
     logout,
   };
 

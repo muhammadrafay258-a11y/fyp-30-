@@ -32,7 +32,7 @@ from app.rules import (
     convert_pct_to_grade,
     get_max_grade_points,
 )
-from app.security import hash_password, require_admin, require_role
+from app.security import get_clerk_client, hash_password, require_admin
 from app.seed import reset_seed_data
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
@@ -721,11 +721,33 @@ def create_teacher(
     if db.query(User).filter(func.lower(User.email) == clean_email).first():
         raise HTTPException(status_code=409, detail=f"An account for '{clean_email}' already exists.")
 
+    # Create or locate Clerk user so the newly assigned teacher can sign in via Clerk immediately
+    clerk_id = None
+    try:
+        client = get_clerk_client()
+        existing_clerk = client.users.list(request={"email_address": [clean_email]})
+        if existing_clerk:
+            clerk_id = existing_clerk[0].id
+        else:
+            name_parts = clean_name.split(" ", 1)
+            created_clerk = client.users.create(
+                first_name=name_parts[0],
+                last_name=name_parts[1] if len(name_parts) > 1 else "",
+                email_address=[clean_email],
+                password=payload.password,
+                skip_password_checks=True,
+                bypass_client_trust=True,
+            )
+            clerk_id = created_clerk.id
+    except Exception:
+        clerk_id = None
+
     new_user = User(
+        clerk_id=clerk_id,
         name=clean_name,
         email=clean_email,
         reg_no=None,
-        password_hash=hash_password(payload.password),
+        password_hash=None,
         role="teacher",
         is_active=True,
     )

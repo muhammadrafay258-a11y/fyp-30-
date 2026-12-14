@@ -4,6 +4,21 @@ import { useSignIn } from "@clerk/react";
 import InputField from "./InputField";
 import { useAimsSession } from "../services/authSession";
 
+const DEMO_ACCOUNTS = {
+  student: {
+    label: "Student Demo",
+    email: "rafay@cuiwah.edu.pk",
+  },
+  teacher: {
+    label: "Teacher Demo",
+    email: "laraib.saeed@cuiwah.edu.pk",
+  },
+  admin: {
+    label: "Admin Demo",
+    email: "admin@cuiwah.edu.pk",
+  },
+};
+
 function extractClerkError(errObj, fallback) {
   if (!errObj) return fallback;
   return (
@@ -43,21 +58,14 @@ function LoginForm() {
     }
   }, [sessionLoading, isSignedIn, user, navigate]);
 
-  const handleLogin = async (e) => {
-    e.preventDefault();
+  const performClerkPasswordLogin = async (emailVal, passwordVal) => {
     setError("");
-
     if (!signIn) return;
-    if (!identifier.trim() || !password) {
-      setError("Please enter your email address and password.");
-      return;
-    }
-
     setSubmitting(true);
     try {
       const { error: pwError } = await signIn.password({
-        identifier: identifier.trim(),
-        password,
+        identifier: emailVal.trim(),
+        password: passwordVal,
       });
 
       if (pwError) {
@@ -88,6 +96,23 @@ function LoginForm() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    if (!identifier.trim() || !password) {
+      setError("Please enter your email address and password.");
+      return;
+    }
+    await performClerkPasswordLogin(identifier, password);
+  };
+
+  const handleDemoLogin = async (roleKey) => {
+    const acct = DEMO_ACCOUNTS[roleKey];
+    if (!acct) return;
+    setIdentifier(acct.email);
+    setPassword("AimsDemo@2026!");
+    await performClerkPasswordLogin(acct.email, "AimsDemo@2026!");
   };
 
   const handleVerifySecondFactor = async (e) => {
@@ -151,8 +176,8 @@ function LoginForm() {
           className="auth-alert"
           style={{ background: "#eef3ff", border: "1px solid #c7d6fe", color: "#1e40af" }}
         >
-          Your Clerk account is signed in, but not linked to an AIMS profile yet. Complete student
-          activation below (or ask an Admin to link your Faculty/Admin account).
+          Your Clerk account is signed in, but not linked to an AIMS profile yet. Activate your
+          Student Portal profile below:
         </div>
 
         <InputField
@@ -191,7 +216,11 @@ function LoginForm() {
         {error && <div className="auth-alert error">{error}</div>}
 
         <div className="auth-actions">
-          <button type="submit" className="login-btn" disabled={submitting || fetchStatus === "fetching"}>
+          <button
+            type="submit"
+            className="login-btn"
+            disabled={submitting || fetchStatus === "fetching"}
+          >
             {submitting ? "Verifying..." : "Verify & Login"}
           </button>
           <button
@@ -216,7 +245,7 @@ function LoginForm() {
       <InputField
         label="Email Address"
         type="email"
-        placeholder="e.g. student@cuiwah.edu.pk"
+        placeholder="e.g. rafay@cuiwah.edu.pk"
         value={identifier}
         onChange={(e) => setIdentifier(e.target.value)}
       />
@@ -246,6 +275,36 @@ function LoginForm() {
         <Link to="/register" className="secondary-btn">
           Create New Account
         </Link>
+      </div>
+
+      <div className="demo-section">
+        <p className="demo-label">Portal Demo Sign-In (Clerk + PostgreSQL)</p>
+        <div className="demo-buttons">
+          <button
+            type="button"
+            className="demo-btn"
+            disabled={submitting || !signIn}
+            onClick={() => handleDemoLogin("student")}
+          >
+            Student Demo
+          </button>
+          <button
+            type="button"
+            className="demo-btn"
+            disabled={submitting || !signIn}
+            onClick={() => handleDemoLogin("teacher")}
+          >
+            Teacher Demo
+          </button>
+          <button
+            type="button"
+            className="demo-btn"
+            disabled={submitting || !signIn}
+            onClick={() => handleDemoLogin("admin")}
+          >
+            Admin Demo
+          </button>
+        </div>
       </div>
     </form>
   );
