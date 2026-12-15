@@ -1,196 +1,168 @@
-import { useEffect, useState } from "react";
-import Sidebar from "../components/Sidebar";
+import { useCallback, useEffect, useRef, useState } from "react";
+import AppShell from "../components/layout/AppShell";
+import AdminDashboard from "../components/admin/AdminDashboard";
+import AdminUsers from "../components/admin/AdminUsers";
 import AdminStudents from "../components/admin/AdminStudents";
 import AdminTeachers from "../components/admin/AdminTeachers";
 import CsvImport from "../components/admin/CsvImport";
 import PolicySettings from "../components/admin/PolicySettings";
+import {
+  ConfirmDialog,
+  ErrorState,
+  LoadingState,
+  StatusBanner,
+} from "../components/ui";
 import { fetchAdminOverview, resetAllAdminData } from "../services/adminService";
-import "../styles/Dashboard.css";
+
+const ADMIN_TAB_LABELS = {
+  dashboard: "Overview",
+  users: "Users & Roles",
+  students: "Students",
+  teachers: "Teachers",
+  policy: "University Policies",
+  import: "Data Import",
+};
 
 function AdminPortal() {
+  const activeRef = useRef(true);
+
   const [activeTab, setActiveTab] = useState("dashboard");
   const [store, setStore] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    fetchAdminOverview()
-      .then((res) => {
-        if (!active) return;
-        setStore(res);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err.message);
-        setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetchAdminOverview();
+      if (!activeRef.current) return;
+      setStore(res);
+    } catch (err) {
+      if (!activeRef.current) return;
+      setError(err.message || "Failed to load administration records.");
+    } finally {
+      if (activeRef.current) setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    activeRef.current = true;
+    loadOverview();
+    return () => {
+      activeRef.current = false;
+    };
+  }, [loadOverview]);
+
   const handleReset = async () => {
+    setResetting(true);
     try {
       const fresh = await resetAllAdminData();
       setStore(fresh);
+      setResetOpen(false);
+      setNotice({
+        type: "success",
+        text: "Seed data restored. Students, sections, policies, and import history now match the baseline dataset.",
+      });
     } catch (err) {
-      setError(err.message);
+      setResetOpen(false);
+      setNotice({ type: "error", text: err.message });
+    } finally {
+      setResetting(false);
     }
   };
 
-  const activePolicy =
-    store?.policies?.find((p) => p.id === store.activePolicyId) ||
-    store?.policies?.[0] ||
-    null;
+  const handleTabSelect = (tabId) => {
+    setActiveTab(tabId);
+    setNotice(null);
+  };
 
   return (
-    <div className="dashboard">
-      <Sidebar role="admin" activeTab={activeTab} onSelectTab={setActiveTab} />
-
-      <div className="workspace-shell">
-        <header className="lms-topbar">
-          <div className="lms-campus-title">
-            <span>COMSATS University Islamabad · Wah Campus</span>
-            <span className="lms-term-pill">Admin Console</span>
-          </div>
-
-          <div className="header-actions">
-            <span className="mode-pill connected">FastAPI + PostgreSQL</span>
-            {store && (
-              <button type="button" className="btn-outline btn-sm" onClick={handleReset}>
-                Reset Seed Data
-              </button>
+    <AppShell
+      role="admin"
+      activeTab={activeTab}
+      onSelectTab={handleTabSelect}
+      termLabel="Admin Console"
+      breadcrumbs={[
+        { label: "AIMS" },
+        { label: "Administration" },
+        { label: ADMIN_TAB_LABELS[activeTab] || "Overview" },
+      ]}
+      topbarActions={
+        store ? (
+          <button
+            type="button"
+            className="aims-btn aims-btn--secondary aims-btn--sm"
+            onClick={() => setResetOpen(true)}
+          >
+            Reset Seed Data
+          </button>
+        ) : null
+      }
+    >
+      {loading ? (
+        <LoadingState label="Loading administration records from the AIMS database..." rows={6} />
+      ) : error ? (
+        <ErrorState
+          title="Could Not Load the Admin Console"
+          message={error}
+          onRetry={loadOverview}
+        />
+      ) : (
+        store && (
+          <div className="aims-stack">
+            {notice && (
+              <StatusBanner
+                tone={notice.type === "error" ? "danger" : "safe"}
+                action={
+                  <button
+                    type="button"
+                    className="aims-btn aims-btn--ghost aims-btn--sm"
+                    onClick={() => setNotice(null)}
+                  >
+                    Dismiss
+                  </button>
+                }
+              >
+                {notice.text}
+              </StatusBanner>
             )}
+
+            {activeTab === "dashboard" && (
+              <AdminDashboard store={store} onNavigate={handleTabSelect} />
+            )}
+
+            {activeTab === "users" && <AdminUsers store={store} onStoreUpdated={setStore} />}
+
+            {activeTab === "students" && <AdminStudents store={store} />}
+
+            {activeTab === "teachers" && (
+              <AdminTeachers store={store} onStoreUpdated={setStore} />
+            )}
+
+            {activeTab === "policy" && (
+              <PolicySettings store={store} onStoreUpdated={setStore} />
+            )}
+
+            {activeTab === "import" && <CsvImport store={store} onStoreUpdated={setStore} />}
           </div>
-        </header>
+        )
+      )}
 
-        <main className="dashboard-content">
-          {loading ? (
-            <div className="panel">
-              <p className="summary-text">Loading admin records from PostgreSQL...</p>
-            </div>
-          ) : error ? (
-            <div className="banner error">
-              <span>{error}</span>
-            </div>
-          ) : (
-            store && (
-              <>
-                {activeTab === "dashboard" && (
-                  <>
-                    <div className="portal-header">
-                      <div>
-                        <h1>Administration Overview</h1>
-                        <p className="portal-subtitle">
-                          Manage departments, classes, teacher login access, and university policies.
-                        </p>
-                      </div>
-                      <div className="btn-group">
-                        <button
-                          type="button"
-                          className="btn-primary btn-sm"
-                          onClick={() => setActiveTab("students")}
-                        >
-                          Students &amp; Classes
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-outline btn-sm"
-                          onClick={() => setActiveTab("teachers")}
-                        >
-                          Assign Teacher Login
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="dashboard-cards">
-                      <div className="dashboard-card">
-                        <h3>Total Students</h3>
-                        <h2>{store.students.length}</h2>
-                        <p>
-                          {(store.departments || []).length} departments ·{" "}
-                          {(store.classes || []).length} classes
-                        </p>
-                      </div>
-
-                      <div className="dashboard-card">
-                        <h3>Faculty &amp; Sections</h3>
-                        <h2>
-                          {(store.teachers || []).length} / {(store.sections || []).length}
-                        </h2>
-                        <p>Active teachers / course sections</p>
-                      </div>
-
-                      <div className="dashboard-card">
-                        <h3>Exam Attendance Rule</h3>
-                        <h2>{activePolicy?.classAttendanceThreshold ?? 80}%</h2>
-                        <p>{activePolicy?.name}</p>
-                      </div>
-
-                      <div className="dashboard-card">
-                        <h3>Probation Cutoff</h3>
-                        <h2>{Number(activePolicy?.probationCgpa ?? 2.0).toFixed(2)}</h2>
-                        <p>{(store.prerequisites || []).length} prerequisite rules</p>
-                      </div>
-                    </div>
-
-                    <div className="panel">
-                      <div className="panel-header">
-                        <div>
-                          <h2>Departments at a Glance</h2>
-                          <p>
-                            Click Students &amp; Classes to filter by class or inspect full records.
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="mini-grid">
-                        {(store.departments || []).map((dept) => (
-                          <div
-                            key={dept.name}
-                            className="mini-card clickable"
-                            onClick={() => setActiveTab("students")}
-                          >
-                            <strong>{dept.name}</strong>
-                            <div
-                              style={{
-                                fontSize: "22px",
-                                fontWeight: 700,
-                                color: "#1e40af",
-                                margin: "6px 0 4px",
-                              }}
-                            >
-                              {dept.studentCount} Students
-                            </div>
-                            <div className="summary-text">Classes: {dept.classes.join(", ")}</div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {activeTab === "students" && <AdminStudents store={store} />}
-
-                {activeTab === "teachers" && (
-                  <AdminTeachers store={store} onStoreUpdated={setStore} />
-                )}
-
-                {activeTab === "policy" && (
-                  <PolicySettings store={store} onStoreUpdated={setStore} />
-                )}
-
-                {activeTab === "import" && (
-                  <CsvImport store={store} onStoreUpdated={setStore} />
-                )}
-              </>
-            )
-          )}
-        </main>
-      </div>
-    </div>
+      <ConfirmDialog
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        onConfirm={handleReset}
+        title="Reset all seed data"
+        description="This restores students, courses, sections, enrollments, attendance, assessments, policies, and import history to the baseline dataset. Any data entered during testing will be replaced."
+        confirmLabel="Reset Data"
+        tone="danger"
+        loading={resetting}
+      />
+    </AppShell>
   );
 }
 

@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { predictStudentCourse } from "../../services/studentService";
+import {
+  Badge,
+  Button,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  FormField,
+  SelectInput,
+  StatusBanner,
+  TextInput,
+} from "../ui";
 
 const UNTAKEN_TYPES = ["Quiz", "Assignment", "Lab", "Mid-Term", "Project", "Final"];
 
@@ -71,6 +82,72 @@ function buildDefaultUntaken(coursePred) {
   return defaults;
 }
 
+function GpaTrajectoryChart({ priorCgpa, predictedSemGpa, projectedCgpa, cutoff }) {
+  const rows = [
+    { label: "Prior Completed CGPA", value: Number(priorCgpa || 0), color: "var(--text-secondary)" },
+    { label: "Projected Semester GPA", value: Number(predictedSemGpa || 0), color: "var(--accent)" },
+    { label: "Projected Overall CGPA", value: Number(projectedCgpa || 0), color: "var(--status-safe-solid)" },
+  ];
+  const maxGpa = 4.0;
+  const cutoffPct = Math.min(100, Math.max(0, (Number(cutoff || 2.0) / maxGpa) * 100));
+
+  return (
+    <div className="aims-viz-box" role="region" aria-label="GPA trajectory comparison">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", gap: "8px", flexWrap: "wrap" }}>
+        <strong style={{ fontSize: "13px", color: "var(--text-primary)" }}>
+          GPA Trajectory vs. Probation Cutoff ({Number(cutoff || 2.0).toFixed(2)})
+        </strong>
+        <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>Scale: 0.00 – 4.00</span>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: "12px", position: "relative" }}>
+        {rows.map((row) => {
+          const widthPct = Math.min(100, Math.max(0, (row.value / maxGpa) * 100));
+          return (
+            <div key={row.label}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", marginBottom: "4px" }}>
+                <span style={{ color: "var(--text-secondary)", fontWeight: 500 }}>{row.label}</span>
+                <strong className="tabular-nums" style={{ color: "var(--text-primary)" }}>
+                  {row.value.toFixed(2)}
+                </strong>
+              </div>
+              <div style={{ position: "relative", height: "10px", background: "var(--bg-subtle)", borderRadius: "var(--radius-pill)", overflow: "hidden" }}>
+                <div
+                  style={{
+                    height: "100%",
+                    width: `${widthPct}%`,
+                    background: row.color,
+                    borderRadius: "var(--radius-pill)",
+                    transition: "width var(--duration-base) var(--ease-out)",
+                  }}
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    left: `${cutoffPct}%`,
+                    width: "2px",
+                    background: "var(--status-danger-solid)",
+                  }}
+                  title={`Probation cutoff: ${Number(cutoff || 2.0).toFixed(2)}`}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="aims-viz-legend">
+        <span className="aims-legend-item">
+          <span className="aims-legend-swatch" style={{ background: "var(--status-danger-solid)" }} />
+          Probation cutoff ({Number(cutoff || 2.0).toFixed(2)})
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function StudentGpaCalculator({
   studentId,
   currentCourseResults,
@@ -99,6 +176,7 @@ function StudentGpaCalculator({
   const [untakenByCourse, setUntakenByCourse] = useState({});
   const [liveCoursePredsByCode, setLiveCoursePredsByCode] = useState({});
   const [targetAdvice, setTargetAdvice] = useState(null);
+  const [predictError, setPredictError] = useState("");
 
   const [newType, setNewType] = useState("Quiz");
   const [newTitle, setNewTitle] = useState("");
@@ -141,13 +219,14 @@ function StudentGpaCalculator({
     [coursePredictions, selectedCourseCode]
   );
 
-  // Ask FastAPI backend to evaluate updated prediction when untaken items or target grade change
   useEffect(() => {
     if (!studentId || !selectedCourseBase?.courseCode || !selectedCourseBase.hasData) {
       setTargetAdvice(null);
+      setPredictError("");
       return;
     }
     let active = true;
+    setPredictError("");
     const untaken = untakenByCourse[selectedCourseBase.courseCode] || [];
     predictStudentCourse({
       studentId,
@@ -163,8 +242,11 @@ function StudentGpaCalculator({
         }));
         setTargetAdvice(res.targetAdvice);
       })
-      .catch(() => {
-        if (active) setTargetAdvice(null);
+      .catch((err) => {
+        if (active) {
+          setTargetAdvice(null);
+          setPredictError(err.message || "Unable to recalculate course prediction.");
+        }
       });
 
     return () => {
@@ -252,7 +334,6 @@ function StudentGpaCalculator({
     }));
   };
 
-  // Interactive What-If Calculator breakdown
   const semesterBreakdown = useMemo(() => {
     let qpTotal = 0;
     let crTotal = 0;
@@ -285,456 +366,599 @@ function StudentGpaCalculator({
     setSimulatedGrades(reset);
   };
 
+  const forecastColumns = [
+    {
+      key: "course",
+      header: "Course",
+      render: (cp) => (
+        <span>
+          <strong className="mono" style={{ color: "var(--accent-text)", marginRight: "6px" }}>
+            {cp.courseCode}
+          </strong>
+          {cp.courseTitle}
+        </span>
+      ),
+    },
+    {
+      key: "weight",
+      header: "Assessed",
+      align: "right",
+      numeric: true,
+      render: (cp) => `${cp.assessedWeight}% / 100%`,
+    },
+    {
+      key: "soFar",
+      header: "Earned Weight",
+      align: "right",
+      numeric: true,
+      render: (cp) => (cp.hasData ? `${cp.weightedScoreSoFar}%` : "No marks"),
+    },
+    {
+      key: "predictedPct",
+      header: "Projected Final",
+      align: "right",
+      numeric: true,
+      render: (cp) =>
+        cp.hasData ? (
+          <span>
+            <strong>{cp.predictedPct}%</strong>{" "}
+            <span style={{ color: "var(--text-secondary)", fontSize: "12px" }}>
+              (±{cp.errorMarginPct}%)
+            </span>
+          </span>
+        ) : (
+          "-"
+        ),
+    },
+    {
+      key: "grade",
+      header: "Projected Grade",
+      render: (cp) => (
+        <Badge
+          tone={
+            cp.predictedGrade === "F"
+              ? "short"
+              : cp.predictedGrade === "Pending"
+                ? "neutral"
+                : "safe"
+          }
+        >
+          {cp.predictedGrade}
+          {cp.predictedGradePoints !== null ? ` (${cp.predictedGradePoints.toFixed(2)})` : ""}
+        </Badge>
+      ),
+    },
+    {
+      key: "method",
+      header: "Method",
+      render: (cp) => (
+        <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>{cp.methodLabel}</span>
+      ),
+    },
+    {
+      key: "action",
+      header: "",
+      align: "right",
+      render: (cp) => {
+        const isCurrent = selectedCoursePred?.courseCode === cp.courseCode;
+        return (
+          <Button
+            variant={isCurrent ? "primary" : "secondary"}
+            size="sm"
+            onClick={() => setSelectedCourseCode(cp.courseCode)}
+          >
+            {isCurrent ? "Selected" : "Inspect"}
+          </Button>
+        );
+      },
+    },
+  ];
+
+  const breakdownRows = useMemo(() => {
+    if (!selectedCoursePred) return [];
+    const official = (selectedCoursePred.assessments || []).map((a) => ({ ...a, kind: "official" }));
+    const estimated = (selectedCoursePred.estimatedAssessments || []).map((e) => ({
+      ...e,
+      kind: "estimated",
+    }));
+    return [...official, ...estimated];
+  }, [selectedCoursePred]);
+
+  const breakdownColumns = [
+    {
+      key: "title",
+      header: "Assessment",
+      render: (row) => (
+        <div>
+          <strong>{row.title}</strong>
+          {row.kind === "estimated" && row.source && (
+            <div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>{row.source}</div>
+          )}
+        </div>
+      ),
+    },
+    { key: "type", header: "Type" },
+    {
+      key: "weight",
+      header: "Weight",
+      align: "right",
+      numeric: true,
+      render: (row) => `${row.weight}%`,
+    },
+    {
+      key: "score",
+      header: "Score",
+      align: "right",
+      numeric: true,
+      render: (row) =>
+        row.kind === "official" ? (
+          <span>
+            <strong>
+              {row.obtained} / {row.totalMarks}
+            </strong>{" "}
+            <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+              ({((row.obtained / row.totalMarks) * 100).toFixed(0)}%)
+            </span>
+          </span>
+        ) : (
+          <span>
+            <strong>
+              ~{row.estimatedMarks} / {row.totalMarks}
+            </strong>{" "}
+            <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+              ({row.estimatedPct}%)
+            </span>
+          </span>
+        ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (row) =>
+        row.kind === "official" ? (
+          <Badge tone="safe">Entered</Badge>
+        ) : (
+          <Badge tone="info">Estimated</Badge>
+        ),
+    },
+    {
+      key: "action",
+      header: "",
+      align: "right",
+      render: (row) =>
+        row.kind === "official" ? (
+          <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>Official</span>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => handleRemoveUntaken(selectedCoursePred.courseCode, row.id)}
+          >
+            Remove
+          </Button>
+        ),
+    },
+  ];
+
+  const calcColumns = [
+    {
+      key: "course",
+      header: "Course",
+      render: (row) => (
+        <span>
+          <strong className="mono" style={{ color: "var(--accent-text)", marginRight: "6px" }}>
+            {row.courseCode}
+          </strong>
+          {row.courseTitle}
+        </span>
+      ),
+    },
+    { key: "creditHours", header: "Credits", align: "right", numeric: true },
+    {
+      key: "pct",
+      header: "Current Marks",
+      align: "right",
+      numeric: true,
+      render: (row) => (row.percentage !== null ? `${row.percentage}%` : "Pending"),
+    },
+    {
+      key: "grade",
+      header: "Simulated Grade",
+      render: (row) => (
+        <SelectInput
+          aria-label={`Simulated grade for ${row.courseCode}`}
+          value={simulatedGrades[row.courseCode] ?? ""}
+          onChange={(e) =>
+            setSimulatedGrades((prev) => ({
+              ...prev,
+              [row.courseCode]: e.target.value,
+            }))
+          }
+          style={{ maxWidth: "180px" }}
+        >
+          <option value="">Excluded (Pending)</option>
+          {gradeOptions.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </SelectInput>
+      ),
+    },
+    {
+      key: "gp",
+      header: "Grade Points",
+      align: "right",
+      numeric: true,
+      render: (row) => (row.included ? row.gradePoints.toFixed(2) : "-"),
+    },
+    {
+      key: "qp",
+      header: "Quality Points",
+      align: "right",
+      numeric: true,
+      render: (row) => (row.included ? row.qualityPoints.toFixed(2) : "-"),
+    },
+  ];
+
+  const pastColumns = [
+    { key: "term", header: "Term" },
+    {
+      key: "course",
+      header: "Course",
+      render: (item) => (
+        <span>
+          <strong className="mono" style={{ marginRight: "6px" }}>{item.courseCode}</strong>
+          {item.courseTitle}
+        </span>
+      ),
+    },
+    { key: "creditHours", header: "Credits", align: "right", numeric: true },
+    {
+      key: "grade",
+      header: "Grade",
+      render: (item) => (
+        <Badge tone={item.grade === "F" ? "short" : "safe"}>{item.grade}</Badge>
+      ),
+    },
+    {
+      key: "gp",
+      header: "Grade Points",
+      align: "right",
+      numeric: true,
+      render: (item) => Number(item.gradePoints || 0).toFixed(2),
+    },
+    {
+      key: "qp",
+      header: "Quality Points",
+      align: "right",
+      numeric: true,
+      render: (item) => Number(item.qualityPoints || 0).toFixed(2),
+    },
+  ];
+
   return (
-    <div>
-      <div className="subtab-bar">
+    <div className="aims-stack">
+      <div className="aims-page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h1 className="aims-page-title">Grades &amp; GPA Forecasts</h1>
+          <p className="aims-page-subtitle">
+            Inspect mid-semester predictions, simulate untaken assessments, and test what-if semester GPAs.
+          </p>
+        </div>
+      </div>
+
+      <div className="aims-tabs" role="tablist" aria-label="Grades and GPA tools" style={{ marginBottom: 0 }}>
         <button
           type="button"
-          className={`subtab-btn ${mode === "predictor" ? "active" : ""}`}
+          role="tab"
+          aria-selected={mode === "predictor"}
+          className={`aims-tab-btn ${mode === "predictor" ? "is-active" : ""}`}
           onClick={() => setMode("predictor")}
         >
-          Mid-Semester GPA Predictor
+          Mid-Semester Forecast
         </button>
         <button
           type="button"
-          className={`subtab-btn ${mode === "calculator" ? "active" : ""}`}
+          role="tab"
+          aria-selected={mode === "calculator"}
+          className={`aims-tab-btn ${mode === "calculator" ? "is-active" : ""}`}
           onClick={() => setMode("calculator")}
         >
-          Semester GPA &amp; CGPA Calculator
+          What-If GPA Calculator
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "transcript"}
+          className={`aims-tab-btn ${mode === "transcript" ? "is-active" : ""}`}
+          onClick={() => setMode("transcript")}
+        >
+          Completed Transcript ({(pastCgpaResult.breakdown || pastResults || []).length})
         </button>
       </div>
 
       {mode === "predictor" && (
         <>
-          <div className="dashboard-cards">
-            <div className="dashboard-card">
-              <h3>Predicted Semester GPA</h3>
-              <h2>{livePredictedSemGpa.toFixed(2)}</h2>
-              <p>Calculated by FastAPI from mid-semester marks</p>
+          <section className="aims-metric-strip" style={{ marginBottom: 0 }}>
+            <div className="aims-metric-cell">
+              <span className="aims-metric-label">Predicted Semester GPA</span>
+              <span className="aims-metric-value">{livePredictedSemGpa.toFixed(2)}</span>
+              <span className="aims-metric-meta">Mid-semester weighted projection</span>
             </div>
-
-            <div className="dashboard-card">
-              <h3>Projected Overall CGPA</h3>
-              <h2>{predictedOverallCgpa.toFixed(2)}</h2>
-              <p>Includes {pastCgpaResult.totalCredits} prior completed credits</p>
+            <div className="aims-metric-cell">
+              <span className="aims-metric-label">Projected Overall CGPA</span>
+              <span className="aims-metric-value">{predictedOverallCgpa.toFixed(2)}</span>
+              <span className="aims-metric-meta">
+                Includes {pastCgpaResult.totalCredits} prior credits
+              </span>
             </div>
-
-            <div className="dashboard-card">
-              <h3>Courses with Marks</h3>
-              <h2>
+            <div className="aims-metric-cell">
+              <span className="aims-metric-label">Courses With Marks</span>
+              <span className="aims-metric-value">
                 {mergedPredictions.filter((c) => c.hasData).length} / {mergedPredictions.length}
-              </h2>
-              <p>Live from PostgreSQL assessments</p>
+              </span>
+              <span className="aims-metric-meta">Active semester courses</span>
             </div>
-          </div>
+            <div className="aims-metric-cell">
+              <span className="aims-metric-label">Prior Completed CGPA</span>
+              <span className="aims-metric-value">{Number(pastCgpaResult?.gpa || 0).toFixed(2)}</span>
+              <span className="aims-metric-meta">Baseline standing</span>
+            </div>
+          </section>
 
-          <div className="panel">
-            <div className="panel-header">
+          <GpaTrajectoryChart
+            priorCgpa={pastCgpaResult?.gpa}
+            predictedSemGpa={livePredictedSemGpa}
+            projectedCgpa={predictedOverallCgpa}
+            cutoff={policy?.probationCgpa ?? 2.0}
+          />
+
+          <section className="aims-surface">
+            <div className="aims-surface-header">
               <div>
-                <h2>Predicted Course Grades (Mid-Semester)</h2>
-                <p>
-                  Untaken quizzes, assignments, and exams are auto-estimated by the backend. Click
-                  any course to inspect or add untaken items.
+                <h2 className="aims-surface-title">Predicted Course Grades</h2>
+                <p className="aims-surface-subtitle">
+                  Untaken assessments are estimated from your current trajectory. Select a course to customize untaken items.
                 </p>
               </div>
             </div>
 
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Course</th>
-                    <th>Assessed Weight</th>
-                    <th>Score So Far</th>
-                    <th>Predicted Final %</th>
-                    <th>Predicted Grade</th>
-                    <th>Method</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {mergedPredictions.map((cp) => (
-                    <tr
-                      key={cp.courseCode}
-                      onClick={() => setSelectedCourseCode(cp.courseCode)}
-                      style={{
-                        cursor: "pointer",
-                        background:
-                          selectedCoursePred?.courseCode === cp.courseCode ? "#f5f7ff" : undefined,
-                      }}
-                    >
-                      <td>
-                        <strong>{cp.courseCode}</strong> — {cp.courseTitle}
-                      </td>
-                      <td>{cp.assessedWeight}% / 100%</td>
-                      <td>{cp.hasData ? `${cp.weightedScoreSoFar}%` : "No marks yet"}</td>
-                      <td>
-                        {cp.hasData ? (
-                          <>
-                            <strong>{cp.predictedPct}%</strong>{" "}
-                            <span className="summary-text">(±{cp.errorMarginPct}%)</span>
-                          </>
-                        ) : (
-                          "-"
-                        )}
-                      </td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            cp.predictedGrade === "F"
-                              ? "short"
-                              : cp.predictedGrade === "Pending"
-                                ? "neutral"
-                                : "safe"
-                          }`}
-                        >
-                          {cp.predictedGrade}
-                          {cp.predictedGradePoints !== null
-                            ? ` (${cp.predictedGradePoints.toFixed(2)})`
-                            : ""}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="summary-text">{cp.methodLabel}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+            <DataTable
+              columns={forecastColumns}
+              rows={mergedPredictions}
+              rowKey="courseCode"
+              selectedKey={selectedCoursePred?.courseCode}
+              emptyState={
+                <EmptyState
+                  title="No Enrolled Courses"
+                  description="Course grade forecasts appear once you are enrolled in semester sections."
+                />
+              }
+            />
+          </section>
 
           {selectedCoursePred && (
-            <div className="panel">
-              <div className="panel-header">
+            <section className="aims-surface">
+              <div className="aims-surface-header">
                 <div>
-                  <h2>
-                    Assessment Breakdown &amp; Auto-Prediction — {selectedCoursePred.courseCode}
+                  <h2 className="aims-surface-title">
+                    Assessment Breakdown — {selectedCoursePred.courseCode}
                   </h2>
-                  <p>
-                    Entered marks from PostgreSQL alongside auto-estimated scores for untaken
-                    assessments (e.g., Quiz 3, Quiz 4, Lab, Final).
+                  <p className="aims-surface-subtitle">
+                    Entered marks alongside estimated scores for remaining assessments.
                   </p>
                 </div>
 
-                <div className="field-group" style={{ minWidth: "240px" }}>
-                  <select
-                    value={selectedCoursePred.courseCode}
-                    onChange={(e) => setSelectedCourseCode(e.target.value)}
-                  >
-                    {mergedPredictions.map((cp) => (
-                      <option key={cp.courseCode} value={cp.courseCode}>
-                        {cp.courseCode} — {cp.courseTitle}
-                      </option>
-                    ))}
-                  </select>
+                <div style={{ minWidth: "240px" }}>
+                  <FormField label="Selected Course">
+                    {(fieldProps) => (
+                      <SelectInput
+                        {...fieldProps}
+                        value={selectedCoursePred.courseCode}
+                        onChange={(e) => setSelectedCourseCode(e.target.value)}
+                      >
+                        {mergedPredictions.map((cp) => (
+                          <option key={cp.courseCode} value={cp.courseCode}>
+                            {cp.courseCode} — {cp.courseTitle}
+                          </option>
+                        ))}
+                      </SelectInput>
+                    )}
+                  </FormField>
                 </div>
               </div>
 
               {!selectedCoursePred.hasData ? (
-                <div className="banner info">
-                  <span>
-                    No marks have been entered for <strong>{selectedCoursePred.courseCode}</strong>{" "}
-                    yet. Predictions will appear once your teacher saves an assessment.
-                  </span>
-                </div>
+                <EmptyState
+                  title={`No Marks Entered for ${selectedCoursePred.courseCode}`}
+                  description="Predictions and target grade advice activate as soon as your instructor enters the first graded assessment."
+                />
               ) : (
-                <>
-                  <div className="table-wrap" style={{ marginBottom: "18px" }}>
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Assessment</th>
-                          <th>Type</th>
-                          <th>Weight</th>
-                          <th>Score</th>
-                          <th>Status</th>
-                          <th>Action</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedCoursePred.assessments.map((asm) => (
-                          <tr key={asm.id}>
-                            <td>
-                              <strong>{asm.title}</strong>
-                            </td>
-                            <td>{asm.type}</td>
-                            <td>{asm.weight}%</td>
-                            <td>
-                              <strong>
-                                {asm.obtained} / {asm.totalMarks}
-                              </strong>{" "}
-                              <span className="summary-text">
-                                ({((asm.obtained / asm.totalMarks) * 100).toFixed(0)}%)
-                              </span>
-                            </td>
-                            <td>
-                              <span className="badge safe">Entered</span>
-                            </td>
-                            <td>
-                              <span className="summary-text">Official</span>
-                            </td>
-                          </tr>
-                        ))}
-
-                        {(selectedCoursePred.estimatedAssessments || []).map((est) => (
-                          <tr key={est.id} style={{ background: "#fafbff" }}>
-                            <td>
-                              <strong>{est.title}</strong>
-                              <div className="summary-text">{est.source}</div>
-                            </td>
-                            <td>{est.type}</td>
-                            <td>{est.weight}%</td>
-                            <td>
-                              <strong>
-                                ~{est.estimatedMarks} / {est.totalMarks}
-                              </strong>{" "}
-                              <span className="summary-text">({est.estimatedPct}%)</span>
-                            </td>
-                            <td>
-                              <span className="badge info">Auto-Estimated</span>
-                            </td>
-                            <td>
-                              <button
-                                type="button"
-                                className="btn-outline btn-sm"
-                                onClick={() =>
-                                  handleRemoveUntaken(selectedCoursePred.courseCode, est.id)
-                                }
-                              >
-                                Remove
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                <div className="aims-stack">
+                  <DataTable
+                    columns={breakdownColumns}
+                    rows={breakdownRows}
+                    rowKey={(r) => `${r.kind}-${r.id}`}
+                  />
 
                   <form
                     onSubmit={handleAddUntaken}
-                    className="form-grid"
+                    className="aims-form-grid"
                     style={{
-                      padding: "14px",
-                      background: "#f8fafc",
-                      borderRadius: "8px",
-                      border: "1px solid #e2e8f0",
+                      padding: "var(--space-4)",
+                      background: "var(--bg-canvas)",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border-subtle)",
                     }}
                   >
-                    <div className="field-group">
-                      <label>Add Untaken Assessment Type</label>
-                      <select value={newType} onChange={(e) => setNewType(e.target.value)}>
-                        {UNTAKEN_TYPES.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="field-group">
-                      <label>Title (e.g. Quiz 3)</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Quiz 3 or Lab Quiz 2"
-                        value={newTitle}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                      />
-                    </div>
-                    <div className="field-group">
-                      <label>Total Marks</label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={newTotal}
-                        onChange={(e) => setNewTotal(e.target.value)}
-                      />
-                    </div>
-                    <div className="field-group">
-                      <label>Weight (%)</label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="100"
-                        value={newWeight}
-                        onChange={(e) => setNewWeight(e.target.value)}
-                      />
-                    </div>
-                    <div className="field-group" style={{ justifyContent: "flex-end" }}>
-                      <button type="submit" className="btn-outline">
-                        + Add &amp; Auto-Predict
-                      </button>
+                    <FormField label="Untaken Type">
+                      {(fieldProps) => (
+                        <SelectInput
+                          {...fieldProps}
+                          value={newType}
+                          onChange={(e) => setNewType(e.target.value)}
+                        >
+                          {UNTAKEN_TYPES.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </SelectInput>
+                      )}
+                    </FormField>
+
+                    <FormField label="Title">
+                      {(fieldProps) => (
+                        <TextInput
+                          {...fieldProps}
+                          placeholder="e.g. Quiz 3"
+                          value={newTitle}
+                          onChange={(e) => setNewTitle(e.target.value)}
+                        />
+                      )}
+                    </FormField>
+
+                    <FormField label="Total Marks">
+                      {(fieldProps) => (
+                        <TextInput
+                          {...fieldProps}
+                          type="number"
+                          min="1"
+                          value={newTotal}
+                          onChange={(e) => setNewTotal(e.target.value)}
+                        />
+                      )}
+                    </FormField>
+
+                    <FormField label="Weight (%)">
+                      {(fieldProps) => (
+                        <TextInput
+                          {...fieldProps}
+                          type="number"
+                          min="1"
+                          max="100"
+                          value={newWeight}
+                          onChange={(e) => setNewWeight(e.target.value)}
+                        />
+                      )}
+                    </FormField>
+
+                    <div>
+                      <Button type="submit" variant="secondary" style={{ width: "100%" }}>
+                        + Add Untaken Item
+                      </Button>
                     </div>
                   </form>
 
-                  <div
-                    className="banner info"
-                    style={{ marginTop: "14px", marginBottom: 0, alignItems: "center" }}
+                  {predictError && (
+                    <ErrorState title="Forecast Calculation Failed" message={predictError} />
+                  )}
+
+                  <StatusBanner
+                    tone="info"
+                    title="Target Grade Advisor:"
+                    action={
+                      <div style={{ minWidth: "130px" }}>
+                        <SelectInput
+                          aria-label="Target grade"
+                          value={targetGrade}
+                          onChange={(e) => setTargetGrade(e.target.value)}
+                        >
+                          {gradeOptions.map((g) => (
+                            <option key={g} value={g}>
+                              Target: {g}
+                            </option>
+                          ))}
+                        </SelectInput>
+                      </div>
+                    }
                   >
-                    <div>
-                      <strong>Target Grade Advisor:</strong>{" "}
-                      {targetAdvice ? targetAdvice.message : "Select a target grade."}
-                    </div>
-                    <div className="btn-group">
-                      <label style={{ fontSize: "13px", fontWeight: 600 }}>Target Grade:</label>
-                      <select
-                        value={targetGrade}
-                        onChange={(e) => setTargetGrade(e.target.value)}
-                        style={{
-                          padding: "6px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #93c5fd",
-                          background: "#ffffff",
-                          fontWeight: 600,
-                        }}
-                      >
-                        {gradeOptions.map((g) => (
-                          <option key={g} value={g}>
-                            {g}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                </>
+                    {targetAdvice ? targetAdvice.message : "Select a target grade to evaluate required remaining score."}
+                  </StatusBanner>
+                </div>
               )}
-            </div>
+            </section>
           )}
         </>
       )}
 
       {mode === "calculator" && (
         <>
-          <div className="dashboard-cards">
-            <div className="dashboard-card">
-              <h3>Semester GPA</h3>
-              <h2>{semesterBreakdown.gpa.toFixed(2)}</h2>
-              <p>{semesterBreakdown.totalCredits} credit hours counted</p>
+          <section className="aims-metric-strip" style={{ marginBottom: 0 }}>
+            <div className="aims-metric-cell">
+              <span className="aims-metric-label">Simulated Semester GPA</span>
+              <span className="aims-metric-value">{semesterBreakdown.gpa.toFixed(2)}</span>
+              <span className="aims-metric-meta">{semesterBreakdown.totalCredits} credits counted</span>
             </div>
-
-            <div className="dashboard-card">
-              <h3>Prior CGPA</h3>
-              <h2>{Number(pastCgpaResult.gpa || 0).toFixed(2)}</h2>
-              <p>{pastCgpaResult.totalCredits} completed credit hours</p>
+            <div className="aims-metric-cell">
+              <span className="aims-metric-label">Prior Completed CGPA</span>
+              <span className="aims-metric-value">{Number(pastCgpaResult.gpa || 0).toFixed(2)}</span>
+              <span className="aims-metric-meta">{pastCgpaResult.totalCredits} completed credits</span>
             </div>
-
-            <div className="dashboard-card">
-              <h3>Projected Overall CGPA</h3>
-              <h2>{simulatedOverallCgpa.toFixed(2)}</h2>
-              <p>Combined prior + current semester</p>
+            <div className="aims-metric-cell">
+              <span className="aims-metric-label">Projected Overall CGPA</span>
+              <span className="aims-metric-value">{simulatedOverallCgpa.toFixed(2)}</span>
+              <span className="aims-metric-meta">Combined prior + simulated semester</span>
             </div>
-          </div>
+            <div className="aims-metric-cell">
+              <span className="aims-metric-label">Total Quality Points</span>
+              <span className="aims-metric-value">{semesterBreakdown.totalQualityPoints.toFixed(2)}</span>
+              <span className="aims-metric-meta">Current semester total</span>
+            </div>
+          </section>
 
-          <div className="panel">
-            <div className="panel-header">
+          <section className="aims-surface">
+            <div className="aims-surface-header">
               <div>
-                <h2>Semester GPA What-If Calculator</h2>
-                <p>
-                  Pre-filled from your current marks. Change any grade to test your semester GPA
-                  and overall CGPA.
+                <h2 className="aims-surface-title">Semester GPA What-If Calculator</h2>
+                <p className="aims-surface-subtitle">
+                  Pre-filled from your current marks. Adjust any course grade to preview semester GPA and overall CGPA.
                 </p>
               </div>
-              <button type="button" className="btn-outline btn-sm" onClick={handleResetToActual}>
+              <Button variant="secondary" size="sm" onClick={handleResetToActual}>
                 Reset to Current Marks
-              </button>
+              </Button>
             </div>
 
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Course</th>
-                    <th>Credits</th>
-                    <th>Current Marks %</th>
-                    <th>Grade</th>
-                    <th>Grade Points</th>
-                    <th>Quality Points</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {semesterBreakdown.rows.map((row) => (
-                    <tr key={row.courseCode}>
-                      <td>
-                        <strong>{row.courseCode}</strong> — {row.courseTitle}
-                      </td>
-                      <td>{row.creditHours}</td>
-                      <td>{row.percentage !== null ? `${row.percentage}%` : "Pending"}</td>
-                      <td>
-                        <select
-                          value={simulatedGrades[row.courseCode] ?? ""}
-                          onChange={(e) =>
-                            setSimulatedGrades((prev) => ({
-                              ...prev,
-                              [row.courseCode]: e.target.value,
-                            }))
-                          }
-                          style={{
-                            padding: "6px 10px",
-                            borderRadius: "6px",
-                            border: "1px solid #cbd5e1",
-                          }}
-                        >
-                          <option value="">Excluded (Pending)</option>
-                          {gradeOptions.map((g) => (
-                            <option key={g} value={g}>
-                              {g}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>{row.included ? row.gradePoints.toFixed(2) : "-"}</td>
-                      <td>{row.included ? row.qualityPoints.toFixed(2) : "-"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="panel">
-            <div className="panel-header">
-              <div>
-                <h2>Completed Semesters Breakdown</h2>
-                <p>Official past results included in your CGPA calculation.</p>
-              </div>
-            </div>
-
-            {(pastCgpaResult.breakdown || pastResults || []).length === 0 ? (
-              <p className="summary-text">No completed semester results available yet.</p>
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Term</th>
-                      <th>Course</th>
-                      <th>Credits</th>
-                      <th>Grade</th>
-                      <th>Grade Points</th>
-                      <th>Quality Points</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(pastCgpaResult.breakdown || []).map((item) => (
-                      <tr key={`${item.term}-${item.courseCode}`}>
-                        <td>{item.term}</td>
-                        <td>
-                          <strong>{item.courseCode}</strong> — {item.courseTitle}
-                        </td>
-                        <td>{item.creditHours}</td>
-                        <td>
-                          <span className={`badge ${item.grade === "F" ? "short" : "safe"}`}>
-                            {item.grade}
-                          </span>
-                        </td>
-                        <td>{Number(item.gradePoints || 0).toFixed(2)}</td>
-                        <td>{Number(item.qualityPoints || 0).toFixed(2)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+            <DataTable
+              columns={calcColumns}
+              rows={semesterBreakdown.rows}
+              rowKey="courseCode"
+              emptyState={
+                <EmptyState
+                  title="No Courses to Simulate"
+                  description="Active enrolled courses will appear here for grade simulation."
+                />
+              }
+            />
+          </section>
         </>
+      )}
+
+      {mode === "transcript" && (
+        <section className="aims-surface">
+          <div className="aims-surface-header">
+            <div>
+              <h2 className="aims-surface-title">Completed Semesters Transcript</h2>
+              <p className="aims-surface-subtitle">
+                Official prior course results included in your {Number(pastCgpaResult.gpa || 0).toFixed(2)} CGPA.
+              </p>
+            </div>
+          </div>
+
+          <DataTable
+            columns={pastColumns}
+            rows={pastCgpaResult.breakdown || []}
+            rowKey={(item) => `${item.term}-${item.courseCode}`}
+            emptyState={
+              <EmptyState
+                title="No Completed Semesters Yet"
+                description="Completed prior semester courses and grades will appear here once finalized."
+              />
+            }
+          />
+        </section>
       )}
     </div>
   );

@@ -1,20 +1,27 @@
-import { Link } from "react-router-dom";
-import { useAimsSession } from "../services/authSession";
+import { NavLink } from "react-router-dom";
 
 function NavIcon({ id }) {
   switch (id) {
+    case "overview":
     case "dashboard":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <rect x="3" y="3" width="7" height="7" rx="1.5" />
           <rect x="14" y="3" width="7" height="7" rx="1.5" />
           <rect x="3" y="14" width="7" height="7" rx="1.5" />
           <rect x="14" y="14" width="7" height="7" rx="1.5" />
         </svg>
       );
+    case "courses":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        </svg>
+      );
     case "attendance":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <rect x="3" y="4" width="18" height="18" rx="2" />
           <path d="M16 2v4M8 2v4M3 10h18M9 16l2 2 4-4" />
         </svg>
@@ -22,30 +29,39 @@ function NavIcon({ id }) {
     case "gpa":
     case "grades":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <path d="M3 3v18h18" />
           <path d="M7 14l4-4 4 3 5-6" />
         </svg>
       );
+    case "standing":
     case "probation":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M12 9v4m0 4h.01" />
-          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="M12 8v4m0 4h.01" />
         </svg>
       );
     case "prerequisites":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <circle cx="6" cy="6" r="3" />
-          <circle cx="18" cy="12" r="3" />
-          <circle cx="6" cy="18" r="3" />
-          <path d="M8.7 7.3l6.6 3.4M8.7 16.7l6.6-3.4" />
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <circle cx="6" cy="6" r="2.75" />
+          <circle cx="18" cy="12" r="2.75" />
+          <circle cx="6" cy="18" r="2.75" />
+          <path d="M8.6 7.3l6.8 3.4M8.6 16.7l6.8-3.4" />
+        </svg>
+      );
+    case "users":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <circle cx="9" cy="8" r="3.25" />
+          <path d="M2.5 20v-1.5A4.5 4.5 0 0 1 7 14h4a4.5 4.5 0 0 1 4.5 4.5V20" />
+          <path d="M16.5 5.2a3.25 3.25 0 0 1 0 5.6M18 14.2a4.5 4.5 0 0 1 3.5 4.3V20" />
         </svg>
       );
     case "students":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
           <circle cx="9" cy="7" r="4" />
           <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
@@ -53,20 +69,20 @@ function NavIcon({ id }) {
       );
     case "teachers":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
           <circle cx="12" cy="7" r="4" />
         </svg>
       );
     case "policy":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
         </svg>
       );
     case "import":
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
           <polyline points="17 8 12 3 7 8" />
           <line x1="12" y1="3" x2="12" y2="15" />
@@ -77,79 +93,175 @@ function NavIcon({ id }) {
   }
 }
 
-const MENUS = {
+export const PORTAL_NAV_GROUPS = {
   student: [
-    { id: "dashboard", label: "My Courses" },
-    { id: "attendance", label: "Attendance Alerts" },
-    { id: "gpa", label: "GPA & Predictor" },
-    { id: "probation", label: "Probation Alert" },
-    { id: "prerequisites", label: "Prerequisites" },
+    {
+      label: "Academic",
+      items: [
+        { id: "overview", label: "Overview", to: "/student", end: true },
+        { id: "courses", label: "My Courses", to: "/student/courses" },
+        { id: "attendance", label: "Attendance", to: "/student/attendance" },
+        { id: "gpa", label: "Grades & GPA", to: "/student/grades" },
+      ],
+    },
+    {
+      label: "Planning & Risk",
+      items: [
+        { id: "standing", label: "Academic Standing", to: "/student/standing" },
+        { id: "prerequisites", label: "Prerequisites & Drop", to: "/student/prerequisites" },
+      ],
+    },
   ],
   teacher: [
-    { id: "dashboard", label: "My Sections" },
-    { id: "attendance", label: "Add Attendance" },
-    { id: "grades", label: "Add Marks & Grades" },
+    {
+      label: "Instruction",
+      items: [
+        { id: "dashboard", label: "My Sections" },
+        { id: "attendance", label: "Attendance" },
+        { id: "grades", label: "Marks & Grades" },
+        { id: "students", label: "Students & Performance" },
+      ],
+    },
   ],
   admin: [
-    { id: "dashboard", label: "Overview" },
-    { id: "students", label: "Students & Classes" },
-    { id: "teachers", label: "Teachers & Logins" },
-    { id: "policy", label: "University Policies" },
-    { id: "import", label: "Data Import" },
+    {
+      label: "Administration",
+      items: [
+        { id: "dashboard", label: "Overview" },
+        { id: "users", label: "Users & Roles" },
+        { id: "students", label: "Students" },
+        { id: "teachers", label: "Teachers" },
+      ],
+    },
+    {
+      label: "Governance",
+      items: [
+        { id: "policy", label: "University Policies" },
+        { id: "import", label: "Data Import" },
+      ],
+    },
   ],
 };
 
-function Sidebar({ role, activeTab = "dashboard", onSelectTab }) {
-  const items = MENUS[role] || [];
-  const { user, logout } = useAimsSession();
+const ROLE_LABELS = {
+  student: "Student Portal",
+  teacher: "Faculty Portal",
+  admin: "Admin Console",
+};
+
+function Sidebar({
+  role,
+  activeTab = "dashboard",
+  onSelectTab,
+  navBadges = {},
+  isOpen = false,
+  onClose,
+}) {
+  const groups = PORTAL_NAV_GROUPS[role] || [];
+  const roleLabel = ROLE_LABELS[role] || "Portal";
+
+  const handleTabClick = (itemId) => {
+    if (onSelectTab) onSelectTab(itemId);
+    if (onClose) onClose();
+  };
 
   return (
-    <aside className="sidebar">
-      <div className="sidebar-brand">
-        <div className="brand-crest">A</div>
-        <div className="sidebar-brand-text">
-          <h2>AIMS LMS</h2>
-          <p className="sidebar-role">{role.toUpperCase()} PORTAL</p>
+    <aside
+      id="aims-sidebar"
+      className={`aims-sidebar ${isOpen ? "is-open" : ""}`}
+      aria-label={`${roleLabel} navigation`}
+    >
+      <div className="aims-sidebar-top">
+        <div className="aims-brand">
+          <div className="aims-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 3L2 8l10 5 10-5-10-5z" />
+              <path d="M6 10.5V16c0 1.8 2.7 3.5 6 3.5s6-1.7 6-3.5v-5.5" />
+            </svg>
+          </div>
+          <div className="aims-brand-text">
+            <p className="aims-brand-name">AIMS</p>
+            <p className="aims-brand-portal">{roleLabel}</p>
+          </div>
         </div>
+
+        {onClose && (
+          <button
+            type="button"
+            className="aims-icon-btn aims-sidebar-close"
+            aria-label="Close navigation menu"
+            onClick={onClose}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        )}
       </div>
 
-      <span className="sidebar-section-label">Navigation</span>
+      <nav className="aims-nav-groups" aria-label="Primary">
+        {groups.map((group) => (
+          <div key={group.label}>
+            <span className="aims-nav-group-label">{group.label}</span>
+            <div className="aims-nav-list">
+              {group.items.map((item) => {
+                const count = navBadges[item.id];
+                if (item.to && !onSelectTab) {
+                  return (
+                    <NavLink
+                      key={item.id}
+                      to={item.to}
+                      end={item.end}
+                      onClick={() => onClose && onClose()}
+                      className={({ isActive }) =>
+                        `aims-nav-item ${isActive ? "is-active" : ""}`
+                      }
+                    >
+                      <span className="aims-nav-item-main">
+                        <NavIcon id={item.id} />
+                        <span>{item.label}</span>
+                      </span>
+                      {count > 0 && (
+                        <span className="aims-nav-count" aria-label={`${count} alerts`}>
+                          {count}
+                        </span>
+                      )}
+                    </NavLink>
+                  );
+                }
 
-      <nav>
-        {items.map((item) =>
-          onSelectTab ? (
-            <button
-              key={item.id}
-              type="button"
-              className={`sidebar-link ${activeTab === item.id ? "active" : ""}`}
-              onClick={() => onSelectTab(item.id)}
-            >
-              <NavIcon id={item.id} />
-              <span>{item.label}</span>
-            </button>
-          ) : (
-            <Link
-              key={item.id}
-              to="#"
-              className={`sidebar-link ${activeTab === item.id ? "active" : ""}`}
-            >
-              <NavIcon id={item.id} />
-              <span>{item.label}</span>
-            </Link>
-          )
-        )}
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={isActive ? "page" : undefined}
+                    className={`aims-nav-item ${isActive ? "is-active" : ""}`}
+                    onClick={() => handleTabClick(item.id)}
+                  >
+                    <span className="aims-nav-item-main">
+                      <NavIcon id={item.id} />
+                      <span>{item.label}</span>
+                    </span>
+                    {count > 0 && (
+                      <span className="aims-nav-count" aria-label={`${count} alerts`}>
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
 
-      <div className="sidebar-footer">
-        {user?.name && (
-          <div className="sidebar-user-card">
-            <p className="sidebar-user-name">{user.name}</p>
-            <p className="sidebar-user-meta">{user.identifier || user.email || role}</p>
-          </div>
-        )}
-        <button type="button" onClick={logout} className="logout-link">
-          Sign Out
-        </button>
+      <div className="aims-sidebar-footer">
+        <p className="aims-sidebar-campus">
+          COMSATS University Islamabad
+          <br />
+          Wah Campus
+        </p>
       </div>
     </aside>
   );

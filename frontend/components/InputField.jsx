@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 function InputField({
   label,
@@ -10,15 +10,17 @@ function InputField({
   allowToggle = false,
 }) {
   const [showPassword, setShowPassword] = useState(false);
+  const inputId = useId();
 
   const isPasswordField = type === "password" && allowToggle;
   const inputType = isPasswordField && showPassword ? "text" : type;
 
   return (
     <div className="input-group">
-      <label>{label}</label>
+      <label htmlFor={inputId}>{label}</label>
       <div className="input-wrapper">
         <input
+          id={inputId}
           type={inputType}
           className={isPasswordField ? "has-toggle" : ""}
           placeholder={placeholder}
@@ -30,6 +32,8 @@ function InputField({
           <button
             type="button"
             className="toggle-password-btn"
+            aria-label={showPassword ? `Hide ${label}` : `Show ${label}`}
+            aria-pressed={showPassword}
             onClick={() => setShowPassword((prev) => !prev)}
           >
             {showPassword ? "Hide" : "Show"}

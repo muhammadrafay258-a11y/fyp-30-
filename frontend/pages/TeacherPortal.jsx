@@ -1,16 +1,24 @@
-import { useEffect, useState } from "react";
-import Sidebar from "../components/Sidebar";
+import { useCallback, useEffect, useRef, useState } from "react";
+import AppShell from "../components/layout/AppShell";
+import TeacherDashboard from "../components/teacher/TeacherDashboard";
 import TeacherAttendance from "../components/teacher/TeacherAttendance";
 import TeacherGrades from "../components/teacher/TeacherGrades";
+import TeacherStudents from "../components/teacher/TeacherStudents";
+import { EmptyState, ErrorState, LoadingState, PageHeader } from "../components/ui";
 import { useAimsSession } from "../services/authSession";
 import { loadTeacherWorkspace } from "../services/teacherService";
-import "../styles/Dashboard.css";
 
-const BANNER_TONES = ["", "teal", "indigo", "amber"];
+const TEACHER_TAB_LABELS = {
+  dashboard: "Teaching Workspace",
+  attendance: "Attendance",
+  grades: "Assessments & Grades",
+  students: "Students & Performance",
+};
 
 function TeacherPortal() {
   const { user } = useAimsSession();
   const teacherName = user?.name || "Teacher";
+  const activeRef = useRef(true);
 
   const [activeTab, setActiveTab] = useState("dashboard");
   const [sections, setSections] = useState([]);
@@ -21,180 +29,123 @@ function TeacherPortal() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    let active = true;
-    loadTeacherWorkspace()
-      .then((data) => {
-        if (!active) return;
-        setSections(data.sections || []);
-        setSelectedSectionId(data.sections?.[0]?.id || "");
-        setAttendanceSessions(data.attendanceSessions || []);
-        setAssessments(data.assessments || []);
-        setPolicy(data.policy || null);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err.message);
-        setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await loadTeacherWorkspace();
+      if (!activeRef.current) return;
+      setSections(data.sections || []);
+      setSelectedSectionId((current) => current || data.sections?.[0]?.id || "");
+      setAttendanceSessions(data.attendanceSessions || []);
+      setAssessments(data.assessments || []);
+      setPolicy(data.policy || null);
+    } catch (err) {
+      if (!activeRef.current) return;
+      setError(err.message || "Failed to load your teaching workspace.");
+    } finally {
+      if (activeRef.current) setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    activeRef.current = true;
+    loadWorkspace();
+    return () => {
+      activeRef.current = false;
+    };
+  }, [loadWorkspace]);
+
   const openSectionAction = (sectionId, targetTab) => {
-    setSelectedSectionId(sectionId);
+    if (sectionId) setSelectedSectionId(sectionId);
     setActiveTab(targetTab);
   };
 
+  const termLabel = sections[0]?.term || "Fall 2026";
+
   return (
-    <div className="dashboard">
-      <Sidebar role="teacher" activeTab={activeTab} onSelectTab={setActiveTab} />
-
-      <div className="workspace-shell">
-        <header className="lms-topbar">
-          <div className="lms-campus-title">
-            <span>COMSATS University Islamabad · Wah Campus</span>
-            <span className="lms-term-pill">Fall 2026</span>
-          </div>
-
-          <div className="header-actions">
-            <span className="mode-pill connected">FastAPI + PostgreSQL</span>
-          </div>
-        </header>
-
-        <main className="dashboard-content">
-          {loading ? (
-            <div className="panel">
-              <p className="summary-text">Loading assigned sections from PostgreSQL...</p>
-            </div>
-          ) : error ? (
-            <div className="banner error">
-              <span>{error}</span>
-            </div>
-          ) : sections.length === 0 ? (
-            <div className="panel">
-              <div className="panel-header">
-                <div>
-                  <h2>No Sections Assigned Yet</h2>
-                  <p>
-                    No course sections are assigned to <strong>{teacherName}</strong>. Ask the
-                    Admin to assign sections under Teachers &amp; Logins.
-                  </p>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <>
-              {activeTab === "dashboard" && (
-                <>
-                  <div className="portal-header">
-                    <div>
-                      <h1>My Teaching Sections</h1>
-                      <p className="portal-subtitle">
-                        Welcome, <strong>{teacherName}</strong> — select a section to record
-                        attendance or marks.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="course-grid">
-                    {sections.map((sec, idx) => {
-                      const sessCount = attendanceSessions.filter(
-                        (s) => s.sectionId === sec.id
-                      ).length;
-                      const usedWeight = assessments
-                        .filter((a) => a.sectionId === sec.id)
-                        .reduce((sum, a) => sum + Number(a.weight || 0), 0);
-                      const tone = BANNER_TONES[idx % BANNER_TONES.length];
-
-                      return (
-                        <div key={sec.id} className="course-card" style={{ cursor: "default" }}>
-                          <div className={`course-card-banner ${tone}`} />
-                          <div className="course-card-body">
-                            <div className="course-card-top">
-                              <span className="course-code-tag">
-                                {sec.courseCode} · {sec.sectionName}
-                              </span>
-                              <span className="badge neutral">{sec.students.length} Students</span>
-                            </div>
-
-                            <div>
-                              <h3 className="course-card-title">{sec.courseTitle}</h3>
-                              <p className="course-card-meta">
-                                {sec.term} · {sec.creditHours} Credit Hours
-                              </p>
-                            </div>
-
-                            <div className="course-card-metrics">
-                              <div>
-                                <div className="course-metric-label">Sessions Logged</div>
-                                <div className="course-metric-value">
-                                  {sessCount} / {sec.plannedSessions}
-                                </div>
-                              </div>
-                              <div>
-                                <div className="course-metric-label">Weight Assessed</div>
-                                <div className="course-metric-value">{usedWeight}% / 100%</div>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div
-                            className="course-card-footer"
-                            style={{ gap: "10px", justifyContent: "flex-start" }}
-                          >
-                            <button
-                              type="button"
-                              className="btn-primary btn-sm"
-                              onClick={() => openSectionAction(sec.id, "attendance")}
-                            >
-                              Add Attendance
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-outline btn-sm"
-                              onClick={() => openSectionAction(sec.id, "grades")}
-                            >
-                              Add Marks
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-
-              {activeTab === "attendance" && (
-                <TeacherAttendance
-                  sections={sections}
-                  selectedSectionId={selectedSectionId}
-                  onSelectSection={setSelectedSectionId}
-                  attendanceSessions={attendanceSessions}
-                  policy={policy}
-                  teacherName={teacherName}
-                  onSessionsUpdated={setAttendanceSessions}
-                />
-              )}
-
-              {activeTab === "grades" && (
-                <TeacherGrades
-                  sections={sections}
-                  selectedSectionId={selectedSectionId}
-                  onSelectSection={setSelectedSectionId}
-                  assessments={assessments}
-                  policy={policy}
-                  teacherName={teacherName}
-                  onAssessmentsUpdated={setAssessments}
-                />
-              )}
-            </>
+    <AppShell
+      role="teacher"
+      activeTab={activeTab}
+      onSelectTab={setActiveTab}
+      termLabel={termLabel}
+      breadcrumbs={[
+        { label: "AIMS" },
+        { label: "Faculty Portal" },
+        { label: TEACHER_TAB_LABELS[activeTab] || "Teaching Workspace" },
+      ]}
+    >
+      {loading ? (
+        <LoadingState label="Loading your assigned sections, attendance, and assessments..." rows={5} />
+      ) : error ? (
+        <ErrorState
+          title="Could Not Load the Faculty Portal"
+          message={error}
+          onRetry={loadWorkspace}
+        />
+      ) : sections.length === 0 ? (
+        <div className="aims-stack">
+          <PageHeader
+            title="Teaching Workspace"
+            description={`Welcome, ${teacherName}. Your faculty account is active but no sections are assigned yet.`}
+          />
+          <EmptyState
+            title="No Sections Assigned"
+            description="No course sections are assigned to your faculty account for this term. Ask the administration to assign sections under Teachers & Logins."
+          />
+        </div>
+      ) : (
+        <>
+          {activeTab === "dashboard" && (
+            <TeacherDashboard
+              sections={sections}
+              attendanceSessions={attendanceSessions}
+              assessments={assessments}
+              policy={policy}
+              teacherName={teacherName}
+              onRecordAttendance={(sectionId) => openSectionAction(sectionId, "attendance")}
+              onEnterMarks={(sectionId) => openSectionAction(sectionId, "grades")}
+              onViewRoster={(sectionId) => openSectionAction(sectionId, "students")}
+            />
           )}
-        </main>
-      </div>
-    </div>
+
+          {activeTab === "attendance" && (
+            <TeacherAttendance
+              sections={sections}
+              selectedSectionId={selectedSectionId}
+              onSelectSection={setSelectedSectionId}
+              attendanceSessions={attendanceSessions}
+              policy={policy}
+              teacherName={teacherName}
+              onSessionsUpdated={setAttendanceSessions}
+            />
+          )}
+
+          {activeTab === "grades" && (
+            <TeacherGrades
+              sections={sections}
+              selectedSectionId={selectedSectionId}
+              onSelectSection={setSelectedSectionId}
+              assessments={assessments}
+              policy={policy}
+              teacherName={teacherName}
+              onAssessmentsUpdated={setAssessments}
+            />
+          )}
+
+          {activeTab === "students" && (
+            <TeacherStudents
+              sections={sections}
+              selectedSectionId={selectedSectionId}
+              onSelectSection={setSelectedSectionId}
+              attendanceSessions={attendanceSessions}
+              assessments={assessments}
+              policy={policy}
+            />
+          )}
+        </>
+      )}
+    </AppShell>
   );
 }
 

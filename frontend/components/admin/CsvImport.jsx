@@ -1,5 +1,26 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  DataTable,
+  EmptyState,
+  FormField,
+  MetricCell,
+  MetricStrip,
+  PageHeader,
+  SelectInput,
+  StatusBanner,
+} from "../ui";
 import { commitCsvImport, validateCsvImport } from "../../services/adminService";
+import { formatDateTime } from "../../utils/academics";
+
+const IMPORT_STEPS = [
+  { id: "type", label: "Data Type" },
+  { id: "file", label: "Provide CSV" },
+  { id: "validate", label: "Validate Rows" },
+  { id: "commit", label: "Commit Import" },
+];
 
 function CsvImport({ store, onStoreUpdated }) {
   const schemas = store.csvSchemas || {};
@@ -9,12 +30,21 @@ function CsvImport({ store, onStoreUpdated }) {
   const [csvText, setCsvText] = useState("");
   const [validationReport, setValidationReport] = useState(null);
   const [feedback, setFeedback] = useState(null);
+  const [validating, setValidating] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const schema = schemas[dataType] || {
     label: dataType,
     requiredHeaders: [],
     sampleCsv: "",
   };
+
+  const currentStep = useMemo(() => {
+    if (validationReport) return validationReport.validCount > 0 ? 3 : 2;
+    if (csvText.trim()) return 2;
+    return 1;
+  }, [validationReport, csvText]);
 
   const handleTypeChange = (nextType) => {
     setDataType(nextType);
@@ -24,13 +54,13 @@ function CsvImport({ store, onStoreUpdated }) {
     setFeedback(null);
   };
 
-  const handleFileUpload = (e) => {
-    const file = e.target.files?.[0];
+  const handleFileUpload = (event) => {
+    const file = event.target.files?.[0];
     if (!file) return;
     setFileName(file.name);
     const reader = new FileReader();
-    reader.onload = (ev) => {
-      const content = String(ev.target?.result || "");
+    reader.onload = (loadEvent) => {
+      const content = String(loadEvent.target?.result || "");
       setCsvText(content);
       setValidationReport(null);
       setFeedback(null);
@@ -40,27 +70,29 @@ function CsvImport({ store, onStoreUpdated }) {
 
   const handleLoadSample = () => {
     setFileName(`sample_${dataType}.csv`);
-    setCsvText(schema.sampleCsv);
+    setCsvText(schema.sampleCsv || "");
     setValidationReport(null);
     setFeedback({
       type: "info",
-      text: `Loaded sample ${schema.label} CSV. Click "Validate CSV" to preview before importing.`,
+      text: `Loaded the sample ${schema.label} CSV. Validate it to preview every row before importing.`,
     });
   };
 
   const handleDownloadSample = () => {
-    const blob = new Blob([schema.sampleCsv], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([schema.sampleCsv || ""], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `sample_${dataType}.csv`;
-    a.click();
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `sample_${dataType}.csv`;
+    link.click();
     URL.revokeObjectURL(url);
   };
 
   const handleValidate = async () => {
     setFeedback(null);
+    setValidating(true);
     const report = await validateCsvImport(dataType, csvText);
+    setValidating(false);
     if (!report.ok) {
       setValidationReport(null);
       setFeedback({ type: "error", text: report.error });
@@ -75,7 +107,13 @@ function CsvImport({ store, onStoreUpdated }) {
 
   const handleConfirmImport = async () => {
     if (!validationReport) return;
-    const res = await commitCsvImport(dataType, fileName, validationReport.rows);
+    setImporting(true);
+    const res = await commitCsvImport(
+      dataType,
+      fileName || `manual_${dataType}.csv`,
+      validationReport.rows
+    );
+    setImporting(false);
     if (!res.ok) {
       setFeedback({ type: "error", text: res.error });
       return;
@@ -84,175 +122,315 @@ function CsvImport({ store, onStoreUpdated }) {
     setValidationReport(null);
     setCsvText("");
     setFileName("");
+    setConfirmOpen(false);
     setFeedback({
       type: "success",
-      text: `Imported ${res.importedCount} ${schema.label} record(s) into PostgreSQL${
+      text: `Imported ${res.importedCount} ${schema.label} record(s) into the AIMS database${
         res.skippedCount > 0 ? ` (${res.skippedCount} invalid row(s) skipped)` : ""
       }.`,
     });
   };
 
-  return (
-    <div>
-      {feedback && (
-        <div className={`banner ${feedback.type}`}>
-          <span>{feedback.text}</span>
+  const validationColumns = [
+    {
+      key: "row",
+      header: "Row",
+      width: "70px",
+      numeric: true,
+      render: (row) => <span className="tabular-nums">{row.rowNumber}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (row) => (
+        <Badge tone={row.valid ? "safe" : "short"} dot>
+          {row.valid ? "Valid" : "Failed"}
+        </Badge>
+      ),
+    },
+    {
+      key: "data",
+      header: "Data",
+      render: (row) => (
+        <span className="aims-cell-sub aims-clamp">{Object.values(row.raw).join(" · ")}</span>
+      ),
+    },
+    {
+      key: "notes",
+      header: "Validation Notes",
+      render: (row) => (
+        <span className={row.valid ? "aims-cell-sub" : "aims-cell-error"}>
+          {row.valid ? "Ready to import" : row.errors.join("; ")}
+        </span>
+      ),
+    },
+  ];
+
+  const historyColumns = [
+    {
+      key: "type",
+      header: "Data Type",
+      render: (entry) => (
+        <span className="aims-cell-strong">
+          {schemas[entry.dataType]?.label || entry.dataType}
+        </span>
+      ),
+    },
+    {
+      key: "file",
+      header: "File",
+      render: (entry) => <span className="mono aims-cell-sub">{entry.fileName}</span>,
+    },
+    {
+      key: "saved",
+      header: "Saved / Failed",
+      align: "right",
+      numeric: true,
+      render: (entry) => (
+        <div className="aims-cell-stack is-end">
+          <Badge tone={entry.rowsFailed > 0 ? "warning" : "safe"}>
+            {entry.rowsOk} saved
+          </Badge>
+          <span className="aims-cell-sub">{entry.rowsFailed} failed</span>
         </div>
+      ),
+    },
+    {
+      key: "by",
+      header: "Imported By",
+      render: (entry) => <span>{entry.importedBy}</span>,
+    },
+    {
+      key: "time",
+      header: "When",
+      align: "right",
+      render: (entry) => <span className="aims-cell-sub">{formatDateTime(entry.importedAt)}</span>,
+    },
+  ];
+
+  return (
+    <div className="aims-stack">
+      <PageHeader
+        title="Data Import"
+        description="Validate and commit official CSV exports for students, courses, sections, enrollments, and past results."
+      />
+
+      {feedback && (
+        <StatusBanner
+          tone={
+            feedback.type === "error"
+              ? "danger"
+              : feedback.type === "warning"
+                ? "warning"
+                : feedback.type === "success"
+                  ? "safe"
+                  : "info"
+          }
+        >
+          {feedback.text}
+        </StatusBanner>
       )}
 
-      <div className="panel">
-        <div className="panel-header">
+      <section className="aims-surface" aria-labelledby="import-workflow-title">
+        <div className="aims-surface-header">
           <div>
-            <h2>Import University Data (CSV)</h2>
-            <p>Upload official exports for students, courses, sections, enrollments, and past results.</p>
+            <h2 id="import-workflow-title" className="aims-surface-title">
+              Import Workflow
+            </h2>
+            <p className="aims-surface-subtitle">
+              Nothing is written to the AIMS database until you review the validation report and confirm.
+            </p>
           </div>
-          <div className="btn-group">
-            <button type="button" className="btn-outline btn-sm" onClick={handleLoadSample}>
-              Load Sample
-            </button>
-            <button type="button" className="btn-outline btn-sm" onClick={handleDownloadSample}>
-              Download Template
-            </button>
-          </div>
+          <Badge tone="info">{schema.label}</Badge>
         </div>
 
-        <div className="form-grid">
-          <div className="field-group">
-            <label>1. Data Type</label>
-            <select value={dataType} onChange={(e) => handleTypeChange(e.target.value)}>
+        <ol className="aims-steps">
+          {IMPORT_STEPS.map((step, index) => (
+            <li
+              key={step.id}
+              className={`aims-step ${index < currentStep ? "is-done" : ""} ${
+                index === currentStep ? "is-current" : ""
+              }`.trim()}
+            >
+              <span className="aims-step-index">{index + 1}</span>
+              <span className="aims-step-label">{step.label}</span>
+            </li>
+          ))}
+        </ol>
+
+        <div className="aims-form-grid">
+          <FormField
+            label="1. Data Type"
+            htmlFor="import-data-type"
+            hint="Choose the record type contained in the CSV."
+          >
+            <SelectInput
+              id="import-data-type"
+              value={dataType}
+              onChange={(event) => handleTypeChange(event.target.value)}
+            >
               {Object.entries(schemas).map(([key, item]) => (
                 <option key={key} value={key}>
                   {item.label}
                 </option>
               ))}
-            </select>
-          </div>
+            </SelectInput>
+          </FormField>
 
-          <div className="field-group">
-            <label>2. Upload CSV File</label>
-            <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} />
+          <FormField
+            label="2. Upload CSV File"
+            htmlFor="import-file"
+            hint="Or paste the CSV contents directly below."
+          >
+            <input
+              id="import-file"
+              type="file"
+              accept=".csv,text/csv"
+              className="aims-file-input"
+              onChange={handleFileUpload}
+            />
+          </FormField>
+
+          <div className="aims-field is-actions">
+            <div className="aims-row-actions">
+              <button type="button" className="aims-btn aims-btn--secondary aims-btn--sm" onClick={handleLoadSample}>
+                Load Sample
+              </button>
+              <button type="button" className="aims-btn aims-btn--secondary aims-btn--sm" onClick={handleDownloadSample}>
+                Download Template
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="field-group" style={{ marginBottom: "14px" }}>
-          <label>
-            CSV Preview (Columns: <code>{schema.requiredHeaders.join(", ")}</code>)
+        <div className="aims-field">
+          <label className="aims-field-label" htmlFor="import-csv-text">
+            <span>3. CSV Contents</span>
           </label>
+          <p className="aims-field-hint">
+            Required columns: <span className="mono">{schema.requiredHeaders.join(", ")}</span>
+          </p>
           <textarea
-            rows={5}
+            id="import-csv-text"
+            rows={6}
+            className="aims-control aims-textarea mono"
             value={csvText}
-            onChange={(e) => {
-              setCsvText(e.target.value);
+            onChange={(event) => {
+              setCsvText(event.target.value);
               setValidationReport(null);
             }}
             placeholder={schema.sampleCsv}
-            style={{
-              width: "100%",
-              padding: "10px 12px",
-              borderRadius: "8px",
-              border: "1px solid #cbd5e1",
-              fontFamily: "monospace",
-              fontSize: "13px",
-            }}
           />
         </div>
 
-        <div className="btn-group">
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={handleValidate}
-            disabled={!csvText.trim()}
-          >
-            Validate CSV
-          </button>
-
-          {validationReport && validationReport.validCount > 0 && (
-            <button
-              type="button"
-              className="btn-primary"
-              style={{ background: "#16a34a", borderColor: "#16a34a" }}
-              onClick={handleConfirmImport}
+        <div className="aims-action-bar">
+          <span className="aims-cell-sub">
+            {fileName ? (
+              <>
+                Source file: <strong>{fileName}</strong>
+              </>
+            ) : (
+              "Paste CSV content or choose a file to begin."
+            )}
+          </span>
+          <div className="aims-row-actions">
+            <Button
+              variant="secondary"
+              onClick={handleValidate}
+              disabled={!csvText.trim()}
+              loading={validating}
             >
-              Confirm &amp; Import {validationReport.validCount} Row(s)
-            </button>
-          )}
+              Validate CSV
+            </Button>
+            {validationReport && validationReport.validCount > 0 && (
+              <Button variant="primary" onClick={() => setConfirmOpen(true)}>
+                Import {validationReport.validCount} Valid Row(s)
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      </section>
 
       {validationReport && (
-        <div className="panel">
-          <div className="panel-header">
+        <section className="aims-surface" aria-labelledby="validation-report-title">
+          <div className="aims-surface-header">
             <div>
-              <h2>Validation Report</h2>
-              <p>Review each row before saving to PostgreSQL.</p>
+              <h2 id="validation-report-title" className="aims-surface-title">
+                Validation Report
+              </h2>
+              <p className="aims-surface-subtitle">
+                Review every row before committing to the AIMS database.
+              </p>
             </div>
+            <Badge tone={validationReport.errorCount > 0 ? "warning" : "safe"}>
+              {validationReport.errorCount > 0 ? "Some rows failed" : "All rows valid"}
+            </Badge>
           </div>
 
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Row</th>
-                  <th>Status</th>
-                  <th>Data</th>
-                  <th>Notes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {validationReport.rows.map((r) => (
-                  <tr key={r.rowNumber}>
-                    <td>{r.rowNumber}</td>
-                    <td>
-                      <span className={`badge ${r.valid ? "safe" : "short"}`}>
-                        {r.valid ? "Valid" : "Failed"}
-                      </span>
-                    </td>
-                    <td>{Object.values(r.raw).join(" · ")}</td>
-                    <td>{r.valid ? "Ready" : r.errors.join("; ")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+          <MetricStrip columns={3} label="Validation totals">
+            <MetricCell label="Rows Read" value={validationReport.rows.length} meta="Parsed CSV rows" />
+            <MetricCell
+              label="Valid Rows"
+              value={validationReport.validCount}
+              meta="Ready to import"
+            />
+            <MetricCell
+              label="Failed Rows"
+              value={validationReport.errorCount}
+              meta="Will be skipped"
+            />
+          </MetricStrip>
+
+          <DataTable
+            columns={validationColumns}
+            rows={validationReport.rows}
+            rowKey="rowNumber"
+            emptyState={
+              <EmptyState
+                title="No Rows Parsed"
+                description="The uploaded CSV contained headers but no data rows."
+              />
+            }
+          />
+        </section>
       )}
 
-      <div className="panel">
-        <div className="panel-header">
+      <section className="aims-surface" aria-labelledby="import-history-title">
+        <div className="aims-surface-header">
           <div>
-            <h2>Import History</h2>
-            <p>Recent CSV imports committed to PostgreSQL.</p>
+            <h2 id="import-history-title" className="aims-surface-title">
+              Import History
+            </h2>
+            <p className="aims-surface-subtitle">
+              Recent CSV imports committed to the AIMS database.
+            </p>
           </div>
         </div>
 
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Data Type</th>
-                <th>File Name</th>
-                <th>Saved</th>
-                <th>Failed</th>
-                <th>By</th>
-                <th>Time</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(store.importHistory || []).map((entry) => (
-                <tr key={entry.id}>
-                  <td>{entry.dataType}</td>
-                  <td>{entry.fileName}</td>
-                  <td>{entry.rowsOk}</td>
-                  <td>{entry.rowsFailed}</td>
-                  <td>{entry.importedBy}</td>
-                  <td>{new Date(entry.importedAt).toLocaleString()}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        <DataTable
+          columns={historyColumns}
+          rows={store.importHistory || []}
+          rowKey="id"
+          emptyState={
+            <EmptyState
+              title="No Imports Yet"
+              description="Completed imports will appear here with the file name, administrator, and row counts."
+            />
+          }
+        />
+      </section>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={handleConfirmImport}
+        title={`Import ${validationReport?.validCount || 0} row(s)`}
+        description={`${schema.label} records will be written to the AIMS database from ${
+          fileName || "pasted CSV content"
+        }. Failed rows are skipped and can be corrected and re-imported later.`}
+        confirmLabel="Confirm Import"
+        loading={importing}
+      />
     </div>
   );
 }

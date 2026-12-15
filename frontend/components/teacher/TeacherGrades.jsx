@@ -1,8 +1,25 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getGradeFromPercentage,
   saveAssessmentAndMarks,
 } from "../../services/teacherService";
+import {
+  Badge,
+  DataTable,
+  EmptyState,
+  FormField,
+  PageHeader,
+  SelectInput,
+  StatusBanner,
+  TextInput,
+} from "../ui";
+import {
+  computeSectionWeight,
+  computeWeightedStanding,
+  formatDateLabel,
+  gradeTone,
+  roundPct,
+} from "../../utils/academics";
 
 const ASSESSMENT_TYPES = ["Quiz", "Assignment", "Mid-Term", "Lab", "Project", "Final"];
 
@@ -21,6 +38,8 @@ function TeacherGrades({
   );
 
   const todayStr = new Date().toISOString().slice(0, 10);
+  const editorRef = useRef(null);
+  const titleInputRef = useRef(null);
 
   const [editingAssessmentId, setEditingAssessmentId] = useState(null);
   const [type, setType] = useState("Quiz");
@@ -29,16 +48,20 @@ function TeacherGrades({
   const [weight, setWeight] = useState("5");
   const [assessmentDate, setAssessmentDate] = useState(todayStr);
   const [marksByStudent, setMarksByStudent] = useState({});
+  const [searchQuery, setSearchQuery] = useState("");
   const [feedback, setFeedback] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const sectionAssessments = useMemo(
-    () => assessments.filter((a) => a.sectionId === section?.id),
+    () =>
+      assessments
+        .filter((a) => a.sectionId === section?.id)
+        .sort((a, b) => String(b.assessmentDate).localeCompare(String(a.assessmentDate))),
     [assessments, section]
   );
 
   const totalUsedWeight = useMemo(
-    () => sectionAssessments.reduce((sum, a) => sum + Number(a.weight || 0), 0),
+    () => computeSectionWeight(sectionAssessments),
     [sectionAssessments]
   );
 
@@ -54,13 +77,20 @@ function TeacherGrades({
       blank[stu.id] = "";
     });
     setMarksByStudent(blank);
+    setFeedback(null);
   };
 
   useEffect(() => {
     if (!section) return;
     resetForm(section);
-    setFeedback(null);
+    setSearchQuery("");
   }, [section?.id]);
+
+  const focusEditor = () => {
+    resetForm(section);
+    editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    window.setTimeout(() => titleInputRef.current?.focus(), 250);
+  };
 
   const startEditAssessment = (asm) => {
     setEditingAssessmentId(asm.id);
@@ -78,8 +108,9 @@ function TeacherGrades({
     setMarksByStudent(loaded);
     setFeedback({
       type: "info",
-      text: `Editing "${asm.title}". Update marks or assessment details below and click Save Changes.`,
+      text: `Editing "${asm.title}". Update marks or assessment details below, then save your changes.`,
     });
+    editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const handleMarkChange = (studentId, val) => {
@@ -130,101 +161,403 @@ function TeacherGrades({
   if (!section) return null;
 
   const numericTotal = Number(totalMarks) || 0;
+  const remainingWeight = roundPct(100 - totalUsedWeight) || 0;
+  const filteredStudents = section.students.filter((stu) => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return true;
+    return (
+      stu.name.toLowerCase().includes(query) || stu.regNo.toLowerCase().includes(query)
+    );
+  });
+
+  const assessmentColumns = [
+    {
+      key: "title",
+      header: "Assessment",
+      render: (asm) => (
+        <div className="aims-cell-stack">
+          <span className="aims-cell-strong">{asm.title}</span>
+          <span className="aims-cell-sub">
+            {asm.type} · {formatDateLabel(asm.assessmentDate)}
+          </span>
+        </div>
+      ),
+    },
+    {
+      key: "marks",
+      header: "Marks",
+      align: "right",
+      numeric: true,
+      render: (asm) => (
+        <div className="aims-cell-stack is-end">
+          <span className="aims-cell-strong">{asm.totalMarks}</span>
+          <span className="aims-cell-sub">total</span>
+        </div>
+      ),
+    },
+    {
+      key: "weight",
+      header: "Weight",
+      align: "right",
+      numeric: true,
+      render: (asm) => <Badge tone="info">{asm.weight}%</Badge>,
+    },
+    {
+      key: "average",
+      header: "Class Average",
+      align: "right",
+      numeric: true,
+      render: (asm) => {
+        const values = section.students
+          .map((student) => asm.marks?.[student.id])
+          .filter((value) => value !== undefined && value !== null);
+        const average =
+          values.length > 0 && Number(asm.totalMarks) > 0
+            ? (
+                (values.reduce((sum, value) => sum + Number(value), 0) /
+                  values.length /
+                  Number(asm.totalMarks)) *
+                100
+              ).toFixed(1)
+            : null;
+        return average !== null ? (
+          <span className="tabular-nums aims-cell-strong">{average}%</span>
+        ) : (
+          <span className="aims-cell-sub">No marks</span>
+        );
+      },
+    },
+    {
+      key: "audit",
+      header: "Updated",
+      render: (asm) => (
+        <div className="aims-cell-stack">
+          <span>{asm.enteredBy}</span>
+          <span className="aims-cell-sub">{new Date(asm.updatedAt).toLocaleDateString()}</span>
+        </div>
+      ),
+    },
+    {
+      key: "action",
+      header: "",
+      align: "right",
+      render: (asm) => (
+        <button
+          type="button"
+          className={`aims-btn aims-btn--sm ${
+            editingAssessmentId === asm.id ? "aims-btn--primary" : "aims-btn--secondary"
+          }`}
+          onClick={() => startEditAssessment(asm)}
+        >
+          {editingAssessmentId === asm.id ? "Editing" : "Edit Grades"}
+        </button>
+      ),
+    },
+  ];
+
+  const marksColumns = [
+    {
+      key: "student",
+      header: "Student",
+      render: (stu) => (
+        <div className="aims-cell-stack">
+          <span className="aims-cell-strong">{stu.name}</span>
+          <span className="aims-cell-sub mono">{stu.regNo}</span>
+        </div>
+      ),
+    },
+    {
+      key: "marks",
+      header: `Obtained Marks (out of ${numericTotal || "—"})`,
+      width: "190px",
+      render: (stu) => {
+        const rawVal = marksByStudent[stu.id];
+        const hasValue = rawVal !== "" && rawVal !== undefined;
+        const numeric = Number(rawVal);
+        const invalid =
+          hasValue && (Number.isNaN(numeric) || numeric < 0 || numeric > numericTotal);
+        return (
+          <input
+            type="number"
+            className={`aims-control aims-mark-input ${invalid ? "is-invalid" : ""}`.trim()}
+            min="0"
+            max={numericTotal || undefined}
+            step="0.5"
+            placeholder="0"
+            value={rawVal ?? ""}
+            onChange={(e) => handleMarkChange(stu.id, e.target.value)}
+            aria-label={`Marks for ${stu.name}`}
+            aria-invalid={invalid || undefined}
+            required
+          />
+        );
+      },
+    },
+    {
+      key: "percentage",
+      header: "Percentage",
+      align: "right",
+      numeric: true,
+      render: (stu) => {
+        const rawVal = marksByStudent[stu.id];
+        const hasValue = rawVal !== "" && rawVal !== undefined;
+        const numeric = Number(rawVal);
+        const valid = hasValue && !Number.isNaN(numeric) && numeric >= 0 && numeric <= numericTotal;
+        const pct = valid && numericTotal > 0 ? ((numeric / numericTotal) * 100).toFixed(1) : null;
+        return pct !== null ? (
+          <span className="aims-cell-strong tabular-nums">{pct}%</span>
+        ) : (
+          <span className="aims-cell-sub">—</span>
+        );
+      },
+    },
+    {
+      key: "grade",
+      header: "Grade",
+      align: "right",
+      render: (stu) => {
+        const rawVal = marksByStudent[stu.id];
+        const hasValue = rawVal !== "" && rawVal !== undefined;
+        const numeric = Number(rawVal);
+        const valid = hasValue && !Number.isNaN(numeric) && numeric >= 0 && numeric <= numericTotal;
+        const pct = valid && numericTotal > 0 ? (numeric / numericTotal) * 100 : null;
+        const gradeInfo = pct !== null ? getGradeFromPercentage(pct, policy) : { grade: "—" };
+        return <Badge tone={gradeTone(gradeInfo.grade)}>{gradeInfo.grade}</Badge>;
+      },
+    },
+  ];
+
+  const gradebookColumns = [
+    {
+      key: "student",
+      header: "Student",
+      render: (stu) => (
+        <div className="aims-cell-stack">
+          <span className="aims-cell-strong">{stu.name}</span>
+          <span className="aims-cell-sub mono">{stu.regNo}</span>
+        </div>
+      ),
+    },
+    ...sectionAssessments.map((asm) => ({
+      key: `asm-${asm.id}`,
+      header: `${asm.title} (${asm.weight}%)`,
+      align: "right",
+      render: (stu) =>
+        asm.marks?.[stu.id] !== undefined && asm.marks?.[stu.id] !== null ? (
+          <span className="tabular-nums">
+            {asm.marks[stu.id]} / {asm.totalMarks}
+          </span>
+        ) : (
+          <span className="aims-cell-sub">—</span>
+        ),
+    })),
+    {
+      key: "weighted",
+      header: "Weighted %",
+      align: "right",
+      numeric: true,
+      render: (stu) => {
+        const standing = computeWeightedStanding(stu.id, sectionAssessments, policy);
+        return standing.pct !== null ? (
+          <span className="aims-cell-strong tabular-nums">{standing.pct}%</span>
+        ) : (
+          <span className="aims-cell-sub">—</span>
+        );
+      },
+    },
+    {
+      key: "grade",
+      header: "Current Grade",
+      align: "right",
+      render: (stu) => {
+        const standing = computeWeightedStanding(stu.id, sectionAssessments, policy);
+        return <Badge tone={gradeTone(standing.grade)}>{standing.grade}</Badge>;
+      },
+    },
+  ];
 
   return (
-    <div>
-      <div className="panel">
-        <div className="panel-header">
+    <div className="aims-stack">
+      <PageHeader
+        title="Assessments &amp; Grades"
+        description={
+          <>
+            Manage assessments and enter obtained marks for {section.courseCode} — Section{" "}
+            {section.sectionName}. Weighted standing updates automatically.
+          </>
+        }
+        actions={
+          <>
+            {editingAssessmentId && (
+              <button
+                type="button"
+                className="aims-btn aims-btn--secondary aims-btn--sm"
+                onClick={() => resetForm(section)}
+              >
+                Cancel Edit
+              </button>
+            )}
+            <button type="button" className="aims-btn aims-btn--primary aims-btn--sm" onClick={focusEditor}>
+              New Assessment
+            </button>
+          </>
+        }
+      />
+
+      <section className="aims-surface" aria-labelledby="grades-toolbar-title">
+        <div className="aims-surface-header">
           <div>
-            <h2>
-              {editingAssessmentId
-                ? "Edit Assessment & Student Grades"
-                : "Enter Grades / Assessment Marks"}
+            <h2 id="grades-toolbar-title" className="aims-surface-title">
+              Section Gradebook
             </h2>
-            <p>
-              Define an assessment and enter obtained marks per student. Total section weight
-              cannot exceed 100%.
+            <p className="aims-surface-subtitle">
+              {sectionAssessments.length} assessment
+              {sectionAssessments.length === 1 ? "" : "s"} · {totalUsedWeight}% of assessment weight
+              assigned
             </p>
           </div>
-          {editingAssessmentId && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                resetForm(section);
-                setFeedback(null);
-              }}
+          <Badge tone={totalUsedWeight >= 100 ? "safe" : totalUsedWeight > 0 ? "info" : "neutral"}>
+            {totalUsedWeight >= 100
+              ? "Weight complete"
+              : totalUsedWeight > 0
+                ? `${remainingWeight}% remaining`
+                : "Not started"}
+          </Badge>
+        </div>
+
+        <div className="aims-toolbar">
+          <FormField label="Assigned Section" htmlFor="grades-section" className="aims-toolbar-field">
+            <SelectInput
+              id="grades-section"
+              value={section.id}
+              onChange={(e) => onSelectSection(e.target.value)}
+              disabled={Boolean(editingAssessmentId)}
             >
-              Cancel Edit
-            </button>
-          )}
+              {sections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.courseCode} — {s.courseTitle} ({s.sectionName})
+                </option>
+              ))}
+            </SelectInput>
+          </FormField>
+
+          <div className="aims-toolbar-field is-weight">
+            <span className="aims-field-label">Assessment Weight Used</span>
+            <div className="aims-weight-block">
+              <div className="aims-cell-inline">
+                <span className="aims-cell-strong tabular-nums">
+                  {totalUsedWeight}% / 100%
+                </span>
+                <span className="aims-cell-sub tabular-nums">{remainingWeight}% remaining</span>
+              </div>
+              <div className="aims-meter">
+                <div
+                  className={`aims-meter-fill ${
+                    totalUsedWeight >= 100 ? "is-safe" : totalUsedWeight > 0 ? "" : "is-neutral"
+                  }`.trim()}
+                  style={{
+                    transform: `scaleX(${Math.min(100, Math.max(0, totalUsedWeight)) / 100})`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="aims-toolbar-stats">
+            <div className="aims-toolbar-stat">
+              <span className="aims-toolbar-stat-label">Students</span>
+              <span className="aims-toolbar-stat-value tabular-nums">{section.students.length}</span>
+            </div>
+            <div className="aims-toolbar-stat">
+              <span className="aims-toolbar-stat-label">Assessments</span>
+              <span className="aims-toolbar-stat-value tabular-nums">
+                {sectionAssessments.length}
+              </span>
+            </div>
+            <div className="aims-toolbar-stat">
+              <span className="aims-toolbar-stat-label">Grading Scale</span>
+              <span className="aims-toolbar-stat-value tabular-nums">
+                {(policy?.gradeScale || []).length} tiers
+              </span>
+            </div>
+          </div>
         </div>
 
-        <div className="weight-bar-wrap">
-          <div className="weight-bar-top">
-            <span>
-              Section Assessment Weight Used ({section.courseCode} — {section.sectionName})
-            </span>
-            <span>
-              {totalUsedWeight}% / 100% ({Math.max(0, 100 - totalUsedWeight)}% remaining)
-            </span>
-          </div>
-          <div className="weight-bar-track">
-            <div
-              className="weight-bar-fill"
-              style={{ width: `${Math.min(100, totalUsedWeight)}%` }}
+        {feedback && !editingAssessmentId && feedback.type !== "info" && (
+          <StatusBanner tone={feedback.type === "error" ? "danger" : "safe"}>
+            {feedback.text}
+          </StatusBanner>
+        )}
+
+        <DataTable
+          columns={assessmentColumns}
+          rows={sectionAssessments}
+          rowKey="id"
+          emptyState={
+            <EmptyState
+              title="No Assessments Recorded"
+              description="Create the first quiz, assignment, or exam below. Marks entered here feed the student gradebook and portal."
+              action={
+                <button type="button" className="aims-btn aims-btn--primary aims-btn--sm" onClick={focusEditor}>
+                  Create Assessment
+                </button>
+              }
             />
+          }
+        />
+      </section>
+
+      <section className="aims-surface" aria-labelledby="marks-entry-title" ref={editorRef}>
+        <div className="aims-surface-header">
+          <div>
+            <h2 id="marks-entry-title" className="aims-surface-title">
+              {editingAssessmentId ? "Edit Assessment & Student Marks" : "Record Assessment Marks"}
+            </h2>
+            <p className="aims-surface-subtitle">
+              Define the assessment once, then enter obtained marks per student. Total section
+              weight cannot exceed 100%.
+            </p>
           </div>
+          {editingAssessmentId && <Badge tone="warning">Editing existing assessment</Badge>}
         </div>
 
-        {feedback && (
-          <div className={`banner ${feedback.type}`}>
-            <span>{feedback.text}</span>
-          </div>
+        {feedback && (editingAssessmentId || feedback.type === "info") && (
+          <StatusBanner tone={feedback.type === "error" ? "danger" : "info"}>
+            {feedback.text}
+          </StatusBanner>
         )}
 
         <form onSubmit={handleSubmit}>
-          <div className="form-grid">
-            <div className="field-group">
-              <label>Assigned Section</label>
-              <select
-                value={section.id}
-                onChange={(e) => onSelectSection(e.target.value)}
-                disabled={Boolean(editingAssessmentId)}
+          <div className="aims-form-grid">
+            <FormField label="Assessment Type" htmlFor="assessment-type">
+              <SelectInput
+                id="assessment-type"
+                value={type}
+                onChange={(e) => setType(e.target.value)}
               >
-                {sections.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.courseCode} — {s.courseTitle} ({s.sectionName})
+                {ASSESSMENT_TYPES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
                   </option>
                 ))}
-              </select>
-            </div>
+              </SelectInput>
+            </FormField>
 
-            <div className="field-group">
-              <label>Assessment Type</label>
-              <select value={type} onChange={(e) => setType(e.target.value)}>
-                {ASSESSMENT_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field-group">
-              <label>Assessment Title</label>
-              <input
+            <FormField label="Assessment Title" htmlFor="assessment-title" required>
+              <TextInput
+                id="assessment-title"
+                ref={titleInputRef}
                 type="text"
                 placeholder="e.g. Quiz 2 — Inheritance"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 required
               />
-            </div>
+            </FormField>
 
-            <div className="field-group">
-              <label>Total Marks</label>
-              <input
+            <FormField label="Total Marks" htmlFor="assessment-total" required>
+              <TextInput
+                id="assessment-total"
                 type="number"
                 min="1"
                 step="0.5"
@@ -232,11 +565,11 @@ function TeacherGrades({
                 onChange={(e) => setTotalMarks(e.target.value)}
                 required
               />
-            </div>
+            </FormField>
 
-            <div className="field-group">
-              <label>Weight (%)</label>
-              <input
+            <FormField label="Weight (%)" htmlFor="assessment-weight" required hint={`${remainingWeight}% available`}>
+              <TextInput
+                id="assessment-weight"
                 type="number"
                 min="0.5"
                 max="100"
@@ -245,96 +578,56 @@ function TeacherGrades({
                 onChange={(e) => setWeight(e.target.value)}
                 required
               />
-            </div>
+            </FormField>
 
-            <div className="field-group">
-              <label>Date</label>
-              <input
+            <FormField label="Assessment Date" htmlFor="assessment-date" required>
+              <TextInput
+                id="assessment-date"
                 type="date"
                 value={assessmentDate}
                 onChange={(e) => setAssessmentDate(e.target.value)}
                 required
               />
-            </div>
+            </FormField>
+
+            <FormField label="Filter Students" htmlFor="marks-filter" hint="Search by name or registration number">
+              <TextInput
+                id="marks-filter"
+                type="search"
+                placeholder="Search roster..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </FormField>
           </div>
 
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Reg. Number</th>
-                  <th>Student Name</th>
-                  <th>Obtained Marks (out of {numericTotal || "-"})</th>
-                  <th>Percentage</th>
-                  <th>Grade (COMSATS)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {section.students.map((stu) => {
-                  const rawVal = marksByStudent[stu.id];
-                  const hasValue = rawVal !== "" && rawVal !== undefined;
-                  const numVal = Number(rawVal);
-                  const isValidNum =
-                    hasValue && !Number.isNaN(numVal) && numVal >= 0 && numVal <= numericTotal && numericTotal > 0;
-                  const pct = isValidNum ? ((numVal / numericTotal) * 100).toFixed(1) : null;
-                  const gradeInfo = pct !== null ? getGradeFromPercentage(pct, policy) : { grade: "-" };
+          <DataTable
+            columns={marksColumns}
+            rows={filteredStudents}
+            rowKey="id"
+            emptyState={
+              <EmptyState
+                title="No Students Match"
+                description="Clear the roster search to see every enrolled student."
+              />
+            }
+          />
 
-                  return (
-                    <tr key={stu.id}>
-                      <td>{stu.regNo}</td>
-                      <td>{stu.name}</td>
-                      <td>
-                        <input
-                          type="number"
-                          className="marks-input"
-                          min="0"
-                          max={numericTotal || undefined}
-                          step="0.5"
-                          placeholder="0"
-                          value={rawVal ?? ""}
-                          onChange={(e) => handleMarkChange(stu.id, e.target.value)}
-                          required
-                        />
-                      </td>
-                      <td>{pct !== null ? `${pct}%` : "-"}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            gradeInfo.grade === "F"
-                              ? "short"
-                              : gradeInfo.grade === "-"
-                                ? "neutral"
-                                : "safe"
-                          }`}
-                        >
-                          {gradeInfo.grade}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="panel-footer">
-            <span className="summary-text">
-              Audit trail: Saved as <strong>{teacherName}</strong>
+          <div className="aims-action-bar">
+            <span className="aims-cell-sub">
+              Audit trail: saved as <strong>{teacherName}</strong>
             </span>
-            <div className="btn-group">
+            <div className="aims-row-actions">
               {editingAssessmentId && (
                 <button
                   type="button"
-                  className="btn-secondary"
-                  onClick={() => {
-                    resetForm(section);
-                    setFeedback(null);
-                  }}
+                  className="aims-btn aims-btn--secondary"
+                  onClick={() => resetForm(section)}
                 >
                   Cancel
                 </button>
               )}
-              <button type="submit" className="btn-primary" disabled={saving}>
+              <button type="submit" className="aims-btn aims-btn--primary" disabled={saving}>
                 {saving
                   ? "Saving..."
                   : editingAssessmentId
@@ -344,156 +637,33 @@ function TeacherGrades({
             </div>
           </div>
         </form>
-      </div>
+      </section>
 
-      {/* Saved Assessments with Re-Edit Option */}
-      <div className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>Saved Assessments & Grades — {section.courseCode} ({section.sectionName})</h2>
-            <p>Click Edit Grades on any assessment if marks or details were entered incorrectly.</p>
-          </div>
-        </div>
-
-        {sectionAssessments.length === 0 ? (
-          <p className="summary-text">No assessments recorded for this section yet.</p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Title</th>
-                  <th>Type</th>
-                  <th>Date</th>
-                  <th>Total Marks</th>
-                  <th>Weight</th>
-                  <th>Class Avg</th>
-                  <th>Updated By</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sectionAssessments.map((asm) => {
-                  const vals = section.students
-                    .map((s) => asm.marks?.[s.id])
-                    .filter((v) => v !== undefined && v !== null);
-                  const avgPct =
-                    vals.length > 0 && asm.totalMarks > 0
-                      ? (
-                          (vals.reduce((a, b) => a + Number(b), 0) /
-                            vals.length /
-                            asm.totalMarks) *
-                          100
-                        ).toFixed(1)
-                      : "-";
-                  const isBeingEdited = editingAssessmentId === asm.id;
-
-                  return (
-                    <tr key={asm.id}>
-                      <td>
-                        <strong>{asm.title}</strong>
-                      </td>
-                      <td>{asm.type}</td>
-                      <td>{asm.assessmentDate}</td>
-                      <td>{asm.totalMarks}</td>
-                      <td>{asm.weight}%</td>
-                      <td>{avgPct !== "-" ? `${avgPct}%` : "-"}</td>
-                      <td>
-                        {asm.enteredBy} · {new Date(asm.updatedAt).toLocaleDateString()}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className={`btn-sm ${isBeingEdited ? "btn-primary" : "btn-outline"}`}
-                          onClick={() => startEditAssessment(asm)}
-                        >
-                          {isBeingEdited ? "Editing..." : "Edit Grades"}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Cumulative Student Gradebook Summary */}
       {sectionAssessments.length > 0 && (
-        <div className="panel">
-          <div className="panel-header">
+        <section className="aims-surface" aria-labelledby="gradebook-summary-title">
+          <div className="aims-surface-header">
             <div>
-              <h2>Section Gradebook Summary</h2>
-              <p>Current weighted standing across the {totalUsedWeight}% assessed so far.</p>
+              <h2 id="gradebook-summary-title" className="aims-surface-title">
+                Student Gradebook Summary
+              </h2>
+              <p className="aims-surface-subtitle">
+                Current weighted standing across the {totalUsedWeight}% assessed so far.
+              </p>
             </div>
           </div>
 
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Reg. Number</th>
-                  <th>Student Name</th>
-                  {sectionAssessments.map((asm) => (
-                    <th key={asm.id}>
-                      {asm.title} ({asm.weight}%)
-                    </th>
-                  ))}
-                  <th>Weighted %</th>
-                  <th>Current Grade</th>
-                </tr>
-              </thead>
-              <tbody>
-                {section.students.map((stu) => {
-                  let earnedWeight = 0;
-                  let assessedWeight = 0;
-
-                  sectionAssessments.forEach((asm) => {
-                    const mark = asm.marks?.[stu.id];
-                    if (mark !== undefined && mark !== null && asm.totalMarks > 0) {
-                      earnedWeight += (Number(mark) / Number(asm.totalMarks)) * Number(asm.weight);
-                      assessedWeight += Number(asm.weight);
-                    }
-                  });
-
-                  const currentPct =
-                    assessedWeight > 0 ? ((earnedWeight / assessedWeight) * 100).toFixed(1) : null;
-                  const gradeInfo =
-                    currentPct !== null ? getGradeFromPercentage(currentPct, policy) : { grade: "-" };
-
-                  return (
-                    <tr key={stu.id}>
-                      <td>{stu.regNo}</td>
-                      <td>{stu.name}</td>
-                      {sectionAssessments.map((asm) => (
-                        <td key={asm.id}>
-                          {asm.marks?.[stu.id] !== undefined
-                            ? `${asm.marks[stu.id]} / ${asm.totalMarks}`
-                            : "-"}
-                        </td>
-                      ))}
-                      <td>{currentPct !== null ? `${currentPct}%` : "-"}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            gradeInfo.grade === "F"
-                              ? "short"
-                              : gradeInfo.grade === "-"
-                                ? "neutral"
-                                : "safe"
-                          }`}
-                        >
-                          {gradeInfo.grade}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+          <DataTable
+            columns={gradebookColumns}
+            rows={section.students}
+            rowKey="id"
+            emptyState={
+              <EmptyState
+                title="No Enrolled Students"
+                description="Marks and grades appear here once students are enrolled in this section."
+              />
+            }
+          />
+        </section>
       )}
     </div>
   );

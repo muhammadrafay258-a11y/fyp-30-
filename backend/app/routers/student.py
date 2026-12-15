@@ -29,6 +29,7 @@ from app.rules import (
     get_max_grade_points,
     predict_course_performance,
 )
+from app.ml.gpa_model import apply_trained_model
 from app.security import get_current_user, require_role
 
 router = APIRouter(prefix="/api/student", tags=["Student"])
@@ -273,6 +274,13 @@ def _build_student_dashboard(db: Session, student: Student) -> Dict[str, Any]:
             prior_cgpa=past_cgpa_result["gpa"],
             policy=policy,
         )
+        pred = apply_trained_model(
+            pred,
+            student_assessments,
+            absences=int(att_info["absentCount"]) if att_info else 0,
+            failures=sum(1 for r in past_results if str(r.get("grade") or "").upper() == "F"),
+            policy=policy,
+        )
         course_predictions.append(
             {
                 "sectionId": ec["sectionId"],
@@ -357,6 +365,13 @@ def predict_single_course(
         untaken_assessments=[u.model_dump() for u in payload.untakenAssessments],
         attendance_pct=att_info["pct"] if att_info else 100.0,
         prior_cgpa=dash["pastCgpaResult"]["gpa"],
+        policy=policy,
+    )
+    pred = apply_trained_model(
+        pred,
+        target_cp["assessments"],
+        absences=int(att_info["absentCount"]) if att_info else 0,
+        failures=sum(1 for r in dash.get("pastResults", []) if str(r.get("grade") or "").upper() == "F"),
         policy=policy,
     )
     target_advice = compute_required_remaining_score(

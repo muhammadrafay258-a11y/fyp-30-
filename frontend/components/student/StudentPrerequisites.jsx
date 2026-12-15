@@ -3,6 +3,55 @@ import {
   checkPlannedCourseEligibility,
   simulateDropCourse,
 } from "../../services/studentService";
+import {
+  Badge,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  FormField,
+  LoadingState,
+  SelectInput,
+  StatusBanner,
+} from "../ui";
+
+function ChainVisualizer({ chains = [] }) {
+  if (!chains || chains.length === 0) return null;
+
+  return (
+    <div className="aims-chain-list" role="region" aria-label="Course prerequisite chains">
+      {chains.map((chain, rowIdx) => (
+        <div key={rowIdx} className="aims-chain-row">
+          {chain.map((code, stepIdx) => (
+            <div key={`${code}-${stepIdx}`} style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              {stepIdx > 0 && (
+                <svg
+                  className="aims-chain-arrow"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
+              )}
+              <span
+                className={`aims-chain-node mono ${
+                  stepIdx === 0 ? "is-root" : stepIdx === 1 ? "is-blocked" : ""
+                }`}
+              >
+                {code}
+                {stepIdx === 0 && (
+                  <span style={{ fontFamily: "var(--font-sans)", fontWeight: 500 }}>(Dropped)</span>
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function StudentPrerequisites({
   courses,
@@ -14,13 +63,19 @@ function StudentPrerequisites({
     enrolledCourses[0]?.courseCode ||
     courses[0]?.code ||
     "";
+
   const [dropCourseCode, setDropCourseCode] = useState(defaultDrop);
   const [planCourseCode, setPlanCourseCode] = useState(
     courses.find((c) => c.code === "CSC312")?.code || courses[0]?.code || ""
   );
 
   const [dropImpact, setDropImpact] = useState({ directDependents: [], allAffected: [], chains: [] });
+  const [dropLoading, setDropLoading] = useState(false);
+  const [dropError, setDropError] = useState("");
+
   const [planCheck, setPlanCheck] = useState({ eligible: true, requiredPrereqs: [], missingPrereqs: [] });
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planError, setPlanError] = useState("");
 
   const passedCourseCodes = useMemo(() => {
     const passedPast = (pastResults || [])
@@ -33,11 +88,19 @@ function StudentPrerequisites({
   useEffect(() => {
     if (!dropCourseCode) return;
     let active = true;
+    setDropLoading(true);
+    setDropError("");
     simulateDropCourse(dropCourseCode)
       .then((res) => {
-        if (active && res) setDropImpact(res);
+        if (!active) return;
+        if (res) setDropImpact(res);
+        setDropLoading(false);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        setDropError(err.message || "Failed to simulate drop impact.");
+        setDropLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -46,11 +109,19 @@ function StudentPrerequisites({
   useEffect(() => {
     if (!planCourseCode) return;
     let active = true;
+    setPlanLoading(true);
+    setPlanError("");
     checkPlannedCourseEligibility(planCourseCode, passedCourseCodes)
       .then((res) => {
-        if (active && res) setPlanCheck(res);
+        if (!active) return;
+        if (res) setPlanCheck(res);
+        setPlanLoading(false);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        setPlanError(err.message || "Failed to check course eligibility.");
+        setPlanLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -58,139 +129,186 @@ function StudentPrerequisites({
 
   const selectedCourseObj = courses.find((c) => c.code === dropCourseCode);
 
+  const dropColumns = [
+    {
+      key: "course",
+      header: "Blocked Course",
+      render: (dep) => (
+        <span>
+          <strong className="mono" style={{ marginRight: "6px" }}>{dep.code}</strong>
+          {dep.title}
+        </span>
+      ),
+    },
+    { key: "creditHours", header: "Credits", align: "right", numeric: true },
+    {
+      key: "impact",
+      header: "Impact Level",
+      render: (dep) => (
+        <Badge tone={dep.depth === 1 ? "short" : "warning"}>
+          {dep.depth === 1 ? "Direct Dependent" : `Chained (Step ${dep.depth})`}
+        </Badge>
+      ),
+    },
+    {
+      key: "chain",
+      header: "Dependency Path",
+      render: (dep, idx) => (
+        <span className="mono" style={{ fontSize: "12px" }}>
+          {(dropImpact.chains[idx] || []).join(" -> ")}
+        </span>
+      ),
+    },
+  ];
+
   return (
-    <div>
-      <div className="panel">
-        <div className="panel-header">
+    <div className="aims-stack">
+      <div className="aims-page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h1 className="aims-page-title">Prerequisites &amp; Course Drop Impact</h1>
+          <p className="aims-page-subtitle">
+            Trace downstream degree delays before dropping a course and check eligibility for next semester.
+          </p>
+        </div>
+      </div>
+
+      {/* Section 1: Drop Impact */}
+      <section className="aims-surface">
+        <div className="aims-surface-header">
           <div>
-            <h2>Before You Drop a Course</h2>
-            <p>
-              Check which future courses depend on a course before dropping it (including
-              multi-semester chains).
+            <h2 className="aims-surface-title">Before You Drop a Course</h2>
+            <p className="aims-surface-subtitle">
+              Shows every future course blocked directly or through multi-semester prerequisite chains.
             </p>
           </div>
-        </div>
 
-        <div className="form-grid">
-          <div className="field-group">
-            <label>Select Course You Plan to Drop</label>
-            <select
-              value={dropCourseCode}
-              onChange={(e) => setDropCourseCode(e.target.value)}
-            >
-              {courses.map((c) => {
-                const isEnrolled = enrolledCourses.some((ec) => ec.courseCode === c.code);
-                return (
-                  <option key={c.code} value={c.code}>
-                    {c.code} — {c.title} {isEnrolled ? "(Currently Enrolled)" : ""}
-                  </option>
-                );
-              })}
-            </select>
+          <div style={{ minWidth: "280px" }}>
+            <FormField label="Course to Simulate Dropping">
+              {(fieldProps) => (
+                <SelectInput
+                  {...fieldProps}
+                  value={dropCourseCode}
+                  onChange={(e) => setDropCourseCode(e.target.value)}
+                >
+                  {courses.map((c) => {
+                    const isEnrolled = enrolledCourses.some((ec) => ec.courseCode === c.code);
+                    return (
+                      <option key={c.code} value={c.code}>
+                        {c.code} — {c.title} {isEnrolled ? "(Enrolled)" : ""}
+                      </option>
+                    );
+                  })}
+                </SelectInput>
+              )}
+            </FormField>
           </div>
         </div>
 
-        {dropImpact.allAffected.length === 0 ? (
-          <div className="banner success">
-            <span>
-              Dropping <strong>{dropCourseCode}</strong>{" "}
-              {selectedCourseObj ? `(${selectedCourseObj.title})` : ""} does not block any later
-              courses.
-            </span>
-          </div>
+        {dropLoading ? (
+          <LoadingState label={`Analyzing dependency graph for ${dropCourseCode}...`} rows={3} />
+        ) : dropError ? (
+          <ErrorState title="Drop Simulation Failed" message={dropError} />
+        ) : dropImpact.allAffected.length === 0 ? (
+          <StatusBanner tone="safe">
+            Dropping <strong>{dropCourseCode}</strong>{" "}
+            {selectedCourseObj ? `(${selectedCourseObj.title})` : ""} does not block any downstream
+            courses.
+          </StatusBanner>
         ) : (
-          <>
-            <div className="banner warning">
-              <span>
-                <strong>Do Not Drop Without Planning:</strong> Dropping{" "}
-                <strong>{dropCourseCode}</strong> ({selectedCourseObj?.title}) blocks{" "}
-                <strong>{dropImpact.allAffected.length}</strong> downstream course(s), starting
-                with{" "}
-                <strong>
-                  {dropImpact.directDependents.map((d) => `${d.code} (${d.title})`).join(", ")}
-                </strong>
-                .
-              </span>
-            </div>
+          <div className="aims-stack">
+            <StatusBanner tone="warning" title="Impact Warning:">
+              Dropping <strong>{dropCourseCode}</strong> ({selectedCourseObj?.title}) blocks{" "}
+              <strong>{dropImpact.allAffected.length}</strong> downstream course(s), starting with{" "}
+              <strong>
+                {dropImpact.directDependents.map((d) => `${d.code} (${d.title})`).join(", ")}
+              </strong>
+              .
+            </StatusBanner>
 
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Blocked Course</th>
-                    <th>Credit Hours</th>
-                    <th>Impact Level</th>
-                    <th>Prerequisite Chain</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dropImpact.allAffected.map((dep, idx) => (
-                    <tr key={dep.code}>
-                      <td>
-                        <strong>{dep.code}</strong> — {dep.title}
-                      </td>
-                      <td>{dep.creditHours}</td>
-                      <td>
-                        <span className={`badge ${dep.depth === 1 ? "short" : "warning"}`}>
-                          {dep.depth === 1 ? "Direct Dependent" : `Chained (Step ${dep.depth})`}
-                        </span>
-                      </td>
-                      <td>{(dropImpact.chains[idx] || []).join(" → ")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+            <ChainVisualizer chains={dropImpact.chains} />
+
+            <DataTable
+              columns={dropColumns}
+              rows={dropImpact.allAffected}
+              rowKey="code"
+            />
+          </div>
         )}
-      </div>
+      </section>
 
-      <div className="panel">
-        <div className="panel-header">
+      {/* Section 2: Next-Semester Eligibility */}
+      <section className="aims-surface">
+        <div className="aims-surface-header">
           <div>
-            <h2>Check Eligibility for Next Semester</h2>
-            <p>Verify if you have cleared the prerequisites for an upcoming course.</p>
+            <h2 className="aims-surface-title">Next-Semester Course Eligibility</h2>
+            <p className="aims-surface-subtitle">
+              Verify whether your passed and current courses satisfy the prerequisites for an upcoming course.
+            </p>
+          </div>
+
+          <div style={{ minWidth: "280px" }}>
+            <FormField label="Upcoming Course">
+              {(fieldProps) => (
+                <SelectInput
+                  {...fieldProps}
+                  value={planCourseCode}
+                  onChange={(e) => setPlanCourseCode(e.target.value)}
+                >
+                  {courses.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} — {c.title}
+                    </option>
+                  ))}
+                </SelectInput>
+              )}
+            </FormField>
           </div>
         </div>
 
-        <div className="form-grid">
-          <div className="field-group">
-            <label>Select Upcoming Course</label>
-            <select
-              value={planCourseCode}
-              onChange={(e) => setPlanCourseCode(e.target.value)}
-            >
-              {courses.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.code} — {c.title}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {planCheck.requiredPrereqs.length === 0 ? (
-          <div className="banner info">
-            <span>
-              <strong>{planCourseCode}</strong> has no prerequisites.
-            </span>
-          </div>
-        ) : planCheck.eligible ? (
-          <div className="banner success">
-            <span>
-              Eligible! You satisfy the prerequisites for <strong>{planCourseCode}</strong> (
-              {planCheck.requiredPrereqs.join(", ")}).
-            </span>
-          </div>
+        {planLoading ? (
+          <LoadingState label={`Checking prerequisites for ${planCourseCode}...`} rows={2} />
+        ) : planError ? (
+          <ErrorState title="Eligibility Check Failed" message={planError} />
+        ) : courses.length === 0 ? (
+          <EmptyState
+            title="No Course Catalog Available"
+            description="Courses will appear once the academic catalog is loaded."
+          />
         ) : (
-          <div className="banner error">
-            <span>
-              <strong>Not Eligible Yet:</strong> {planCourseCode} requires{" "}
-              <strong>{planCheck.missingPrereqs.join(", ")}</strong> first.
-            </span>
+          <div className="aims-stack">
+            {planCheck.requiredPrereqs.length === 0 ? (
+              <StatusBanner tone="info">
+                <strong>{planCourseCode}</strong> has no prerequisites — open for enrollment.
+              </StatusBanner>
+            ) : planCheck.eligible ? (
+              <StatusBanner tone="safe" title="Eligible:">
+                You satisfy all prerequisites for <strong>{planCourseCode}</strong>.
+              </StatusBanner>
+            ) : (
+              <StatusBanner tone="danger" title="Not Eligible Yet:">
+                <strong>{planCourseCode}</strong> requires clearing{" "}
+                <strong>{planCheck.missingPrereqs.join(", ")}</strong> first.
+              </StatusBanner>
+            )}
+
+            {planCheck.requiredPrereqs.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-secondary)" }}>
+                  Required Prerequisites:
+                </span>
+                {planCheck.requiredPrereqs.map((code) => {
+                  const isMissing = (planCheck.missingPrereqs || []).includes(code);
+                  return (
+                    <Badge key={code} tone={isMissing ? "short" : "safe"} dot>
+                      <span className="mono">{code}</span> — {isMissing ? "Missing" : "Cleared"}
+                    </Badge>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

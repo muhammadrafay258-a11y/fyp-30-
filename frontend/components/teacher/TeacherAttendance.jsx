@@ -4,6 +4,18 @@ import {
   isWithinEditWindow,
   saveAttendanceSession,
 } from "../../services/teacherService";
+import {
+  Badge,
+  Button,
+  DataTable,
+  EmptyState,
+  FormField,
+  PageHeader,
+  SelectInput,
+  StatusBanner,
+  TextInput,
+} from "../ui";
+import { formatDateLabel, statusTone } from "../../utils/academics";
 
 function TeacherAttendance({
   sections,
@@ -46,6 +58,7 @@ function TeacherAttendance({
     setRecords(defaults);
     setEditingSessionId(null);
     setDuplicateCandidate(null);
+    setSessionDate(todayStr);
     if (!section.hasLab && sessionType === "Lab") {
       setSessionType("Class");
     }
@@ -63,7 +76,9 @@ function TeacherAttendance({
     setDuplicateCandidate(null);
     setFeedback({
       type: "info",
-      text: `Editing saved attendance for ${session.sessionDate} (${session.sessionType}). Make corrections below and click Update Attendance.`,
+      text: `Editing saved attendance for ${formatDateLabel(session.sessionDate)} (${
+        session.sessionType
+      }). Make corrections below and click Update Attendance.`,
     });
   };
 
@@ -99,6 +114,9 @@ function TeacherAttendance({
     ? section.students.filter((s) => records[s.id] === "Present").length
     : 0;
   const absentCount = section ? section.students.length - presentCount : 0;
+  const presentPct = section?.students.length
+    ? Math.round((presentCount / section.students.length) * 100)
+    : 0;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -131,8 +149,12 @@ function TeacherAttendance({
     setFeedback({
       type: "success",
       text: editingSessionId
-        ? `Attendance updated for ${section.courseCode} (${sessionDate}, ${sessionType}).`
-        : `Attendance saved for ${section.courseCode} (${sessionDate}, ${sessionType}).`,
+        ? `Attendance updated for ${section.courseCode} (${formatDateLabel(
+            sessionDate
+          )}, ${sessionType}).`
+        : `Attendance saved for ${section.courseCode} (${formatDateLabel(
+            sessionDate
+          )}, ${sessionType}).`,
     });
 
     if (editingSessionId) {
@@ -142,44 +164,217 @@ function TeacherAttendance({
 
   if (!section) return null;
 
-  return (
-    <div>
-      <div className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>{editingSessionId ? "Edit Attendance Record" : "Enter Attendance"}</h2>
-            <p>
-              Select section, date, and session type. Records can be edited within{" "}
-              {editWindowDays} days.
-            </p>
+  const rosterColumns = [
+    {
+      key: "student",
+      header: "Student",
+      render: (stu) => (
+        <div className="aims-cell-stack">
+          <div className="aims-cell-title">
+            <span className="aims-cell-strong">{stu.name}</span>
           </div>
-          {editingSessionId && (
-            <button type="button" className="btn-secondary" onClick={cancelEdit}>
+          <span className="aims-cell-sub mono">{stu.regNo}</span>
+        </div>
+      ),
+    },
+    {
+      key: "standing",
+      header: "Overall Standing",
+      width: "220px",
+      render: (stu) => {
+        const summary = computeStudentAttendanceSummary(
+          stu.id,
+          sectionSessions,
+          section.plannedSessions,
+          policy
+        );
+        const tone = statusTone(summary.statusLabel);
+        const ratio = summary.held > 0 ? Math.min(1, Math.max(0, summary.pct / 100)) : 0;
+        return (
+          <div className="aims-cell-stack">
+            <div className="aims-cell-inline">
+              <span className="aims-cell-strong tabular-nums">
+                {summary.held > 0 ? `${summary.pct}%` : "No sessions"}
+              </span>
+              <Badge tone={tone} dot>
+                {summary.statusLabel}
+              </Badge>
+            </div>
+            <div className="aims-meter" aria-hidden="true">
+              <div
+                className={`aims-meter-fill is-${tone}`}
+                style={{ transform: `scaleX(${ratio})` }}
+              />
+            </div>
+            <span className="aims-cell-sub tabular-nums">
+              {summary.held > 0 ? `${summary.attended} of ${summary.held} sessions attended` : "—"}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      key: "status",
+      header: "This Session",
+      align: "right",
+      render: (stu) => {
+        const isPresent = records[stu.id] === "Present";
+        return (
+          <div className="aims-segmented" role="group" aria-label={`Attendance for ${stu.name}`}>
+            <button
+              type="button"
+              className={`aims-segmented-btn is-safe ${isPresent ? "is-active" : ""}`}
+              aria-pressed={isPresent}
+              onClick={() => toggleStudentStatus(stu.id, "Present")}
+            >
+              Present
+            </button>
+            <button
+              type="button"
+              className={`aims-segmented-btn is-danger ${!isPresent ? "is-active" : ""}`}
+              aria-pressed={!isPresent}
+              onClick={() => toggleStudentStatus(stu.id, "Absent")}
+            >
+              Absent
+            </button>
+          </div>
+        );
+      },
+    },
+  ];
+
+  const historyColumns = [
+    {
+      key: "date",
+      header: "Date",
+      render: (sess) => (
+        <div className="aims-cell-stack">
+          <span className="aims-cell-strong tabular-nums">{formatDateLabel(sess.sessionDate)}</span>
+          <span className="aims-cell-sub">{sess.sessionType}</span>
+        </div>
+      ),
+    },
+    {
+      key: "present",
+      header: "Present / Total",
+      render: (sess) => {
+        const total = section.students.length;
+        const present = section.students.filter(
+          (stu) => sess.records?.[stu.id] === "Present"
+        ).length;
+        const pct = total ? Math.round((present / total) * 100) : 0;
+        return (
+          <div className="aims-cell-stack">
+            <span className="aims-cell-strong tabular-nums">
+              {present} / {total}
+            </span>
+            <span className="aims-cell-sub tabular-nums">{pct}% attended</span>
+          </div>
+        );
+      },
+    },
+    {
+      key: "audit",
+      header: "Entered / Updated By",
+      render: (sess) => (
+        <div className="aims-cell-stack">
+          <span>{sess.enteredBy}</span>
+          <span className="aims-cell-sub">{new Date(sess.updatedAt).toLocaleString()}</span>
+        </div>
+      ),
+    },
+    {
+      key: "action",
+      header: "",
+      align: "right",
+      render: (sess) => {
+        const editable = isWithinEditWindow(sess.sessionDate, policy);
+        const isBeingEdited = editingSessionId === sess.id;
+
+        if (!editable) {
+          return <Badge tone="neutral">Locked · {editWindowDays}d window</Badge>;
+        }
+
+        return (
+          <button
+            type="button"
+            className={`aims-btn aims-btn--sm ${
+              isBeingEdited ? "aims-btn--primary" : "aims-btn--secondary"
+            }`}
+            onClick={() => startEditSession(sess)}
+          >
+            {isBeingEdited ? "Editing" : "Edit"}
+          </button>
+        );
+      },
+    },
+  ];
+
+  return (
+    <div className="aims-stack">
+      <PageHeader
+        title="Attendance"
+        description={
+          <>
+            Record daily class and lab attendance for {section.courseCode} — Section{" "}
+            {section.sectionName}. Saved sessions can be corrected within{" "}
+            {editWindowDays} days.
+          </>
+        }
+        actions={
+          editingSessionId ? (
+            <button type="button" className="aims-btn aims-btn--secondary aims-btn--sm" onClick={cancelEdit}>
               Cancel Edit
             </button>
-          )}
-        </div>
+          ) : null
+        }
+      />
 
-        {feedback && (
-          <div className={`banner ${feedback.type}`}>
-            <span>{feedback.text}</span>
-            {duplicateCandidate && (
-              <button
-                type="button"
-                className="btn-primary btn-sm"
+      {feedback && (
+        <StatusBanner
+          tone={
+            feedback.type === "error"
+              ? "danger"
+              : feedback.type === "success"
+                ? "safe"
+                : feedback.type === "warning"
+                  ? "warning"
+                  : "info"
+          }
+          action={
+            duplicateCandidate ? (
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => startEditSession(duplicateCandidate)}
               >
-                Load Existing Session to Edit
-              </button>
-            )}
+                Load Existing Session
+              </Button>
+            ) : null
+          }
+        >
+          {feedback.text}
+        </StatusBanner>
+      )}
+
+      <section className="aims-surface" aria-labelledby="attendance-entry-title">
+        <div className="aims-surface-header">
+          <div>
+            <h2 id="attendance-entry-title" className="aims-surface-title">
+              {editingSessionId ? "Edit Attendance Session" : "New Attendance Session"}
+            </h2>
+            <p className="aims-surface-subtitle">
+              Present is the default for every student. Flip only the absentees, then save.
+            </p>
           </div>
-        )}
+          {editingSessionId && <Badge tone="warning">Editing saved session</Badge>}
+        </div>
 
         <form onSubmit={handleSubmit}>
-          <div className="form-grid">
-            <div className="field-group">
-              <label>Assigned Section</label>
-              <select
+          <div className="aims-toolbar">
+            <FormField label="Assigned Section" htmlFor="attendance-section" className="aims-toolbar-field">
+              <SelectInput
+                id="attendance-section"
                 value={section.id}
                 onChange={(e) => onSelectSection(e.target.value)}
                 disabled={Boolean(editingSessionId)}
@@ -189,12 +384,12 @@ function TeacherAttendance({
                     {s.courseCode} — {s.courseTitle} ({s.sectionName})
                   </option>
                 ))}
-              </select>
-            </div>
+              </SelectInput>
+            </FormField>
 
-            <div className="field-group">
-              <label>Session Date</label>
-              <input
+            <FormField label="Session Date" htmlFor="attendance-date" className="aims-toolbar-field">
+              <TextInput
+                id="attendance-date"
                 type="date"
                 value={sessionDate}
                 max={todayStr}
@@ -202,14 +397,15 @@ function TeacherAttendance({
                 disabled={Boolean(editingSessionId)}
                 required
               />
-            </div>
+            </FormField>
 
-            <div className="field-group">
-              <label>Session Type</label>
-              <div className="segmented-group">
+            <div className="aims-toolbar-field">
+              <span className="aims-field-label">Session Type</span>
+              <div className="aims-segmented" role="group" aria-label="Session type">
                 <button
                   type="button"
-                  className={`seg-btn ${sessionType === "Class" ? "active" : ""}`}
+                  className={`aims-segmented-btn ${sessionType === "Class" ? "is-active" : ""}`}
+                  aria-pressed={sessionType === "Class"}
                   onClick={() => setSessionType("Class")}
                   disabled={Boolean(editingSessionId)}
                 >
@@ -217,7 +413,8 @@ function TeacherAttendance({
                 </button>
                 <button
                   type="button"
-                  className={`seg-btn ${sessionType === "Lab" ? "active" : ""}`}
+                  className={`aims-segmented-btn ${sessionType === "Lab" ? "is-active" : ""}`}
+                  aria-pressed={sessionType === "Lab"}
                   onClick={() => setSessionType("Lab")}
                   disabled={Boolean(editingSessionId) || !section.hasLab}
                   title={!section.hasLab ? "This course does not have a lab component" : ""}
@@ -226,24 +423,42 @@ function TeacherAttendance({
                 </button>
               </div>
             </div>
+
+            <div className="aims-toolbar-stats">
+              <div className="aims-toolbar-stat">
+                <span className="aims-toolbar-stat-label">Enrolled</span>
+                <span className="aims-toolbar-stat-value tabular-nums">{section.students.length}</span>
+              </div>
+              <div className="aims-toolbar-stat">
+                <span className="aims-toolbar-stat-label">Present</span>
+                <span className="aims-toolbar-stat-value tabular-nums is-safe">{presentCount}</span>
+              </div>
+              <div className="aims-toolbar-stat">
+                <span className="aims-toolbar-stat-label">Absent</span>
+                <span className="aims-toolbar-stat-value tabular-nums is-danger">{absentCount}</span>
+              </div>
+              <div className="aims-toolbar-stat">
+                <span className="aims-toolbar-stat-label">Rate</span>
+                <span className="aims-toolbar-stat-value tabular-nums">{presentPct}%</span>
+              </div>
+            </div>
           </div>
 
-          <div className="panel-header" style={{ marginBottom: "12px" }}>
-            <span className="summary-text">
-              Enrolled Students: <strong>{section.students.length}</strong> | Present:{" "}
-              <strong>{presentCount}</strong> | Absent: <strong>{absentCount}</strong>
+          <div className="aims-filter-row">
+            <span className="aims-cell-sub">
+              Overall standing reflects saved sessions; the toggle applies to this session only.
             </span>
-            <div className="btn-group">
+            <div className="aims-row-actions">
               <button
                 type="button"
-                className="btn-outline btn-sm"
+                className="aims-btn aims-btn--secondary aims-btn--sm"
                 onClick={() => markAll("Present")}
               >
                 Mark All Present
               </button>
               <button
                 type="button"
-                className="btn-outline btn-sm"
+                className="aims-btn aims-btn--secondary aims-btn--sm"
                 onClick={() => markAll("Absent")}
               >
                 Mark All Absent
@@ -251,84 +466,29 @@ function TeacherAttendance({
             </div>
           </div>
 
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Reg. Number</th>
-                  <th>Student Name</th>
-                  <th>Overall Standing</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {section.students.map((stu) => {
-                  const summary = computeStudentAttendanceSummary(
-                    stu.id,
-                    sectionSessions,
-                    section.plannedSessions,
-                    policy
-                  );
-                  const badgeClass =
-                    summary.statusLabel === "Short"
-                      ? "short"
-                      : summary.statusLabel === "Warning"
-                        ? "warning"
-                        : summary.statusLabel === "Safe"
-                          ? "safe"
-                          : "neutral";
+          <DataTable
+            columns={rosterColumns}
+            rows={section.students}
+            rowKey="id"
+            emptyState={
+              <EmptyState
+                title="No Students Enrolled"
+                description="This section has no enrolled students. Enrollment is managed by the administration."
+              />
+            }
+          />
 
-                  return (
-                    <tr key={stu.id}>
-                      <td>{stu.regNo}</td>
-                      <td>{stu.name}</td>
-                      <td>
-                        <span className={`badge ${badgeClass}`}>
-                          {summary.held > 0
-                            ? `${summary.pct}% (${summary.attended}/${summary.held}) · ${summary.statusLabel}`
-                            : "No Sessions Yet"}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="segmented-group">
-                          <button
-                            type="button"
-                            className={`seg-btn present ${
-                              records[stu.id] === "Present" ? "active" : ""
-                            }`}
-                            onClick={() => toggleStudentStatus(stu.id, "Present")}
-                          >
-                            Present
-                          </button>
-                          <button
-                            type="button"
-                            className={`seg-btn absent ${
-                              records[stu.id] === "Absent" ? "active" : ""
-                            }`}
-                            onClick={() => toggleStudentStatus(stu.id, "Absent")}
-                          >
-                            Absent
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="panel-footer">
-            <span className="summary-text">
-              Audit trail: Saved as <strong>{teacherName}</strong>
+          <div className="aims-action-bar">
+            <span className="aims-cell-sub">
+              Audit trail: saved as <strong>{teacherName}</strong>
             </span>
-            <div className="btn-group">
+            <div className="aims-row-actions">
               {editingSessionId && (
-                <button type="button" className="btn-secondary" onClick={cancelEdit}>
+                <button type="button" className="aims-btn aims-btn--secondary" onClick={cancelEdit}>
                   Cancel
                 </button>
               )}
-              <button type="submit" className="btn-primary" disabled={saving}>
+              <button type="submit" className="aims-btn aims-btn--primary" disabled={saving}>
                 {saving
                   ? "Saving..."
                   : editingSessionId
@@ -338,73 +498,33 @@ function TeacherAttendance({
             </div>
           </div>
         </form>
-      </div>
+      </section>
 
-      {/* Saved Attendance History with Edit Option */}
-      <div className="panel">
-        <div className="panel-header">
+      <section className="aims-surface" aria-labelledby="attendance-history-title">
+        <div className="aims-surface-header">
           <div>
-            <h2>Saved Attendance Sessions — {section.courseCode} ({section.sectionName})</h2>
-            <p>Click Edit on any session within the {editWindowDays}-day window to correct entries.</p>
+            <h2 id="attendance-history-title" className="aims-surface-title">
+              Saved Sessions — {section.courseCode} ({section.sectionName})
+            </h2>
+            <p className="aims-surface-subtitle">
+              {sectionSessions.length} session{sectionSessions.length === 1 ? "" : "s"} recorded.
+              Sessions older than {editWindowDays} days are locked.
+            </p>
           </div>
         </div>
 
-        {sectionSessions.length === 0 ? (
-          <p className="summary-text">No attendance sessions recorded for this section yet.</p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Session Type</th>
-                  <th>Present / Total</th>
-                  <th>Entered / Updated By</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sectionSessions.map((sess) => {
-                  const total = section.students.length;
-                  const present = section.students.filter(
-                    (stu) => sess.records?.[stu.id] === "Present"
-                  ).length;
-                  const editable = isWithinEditWindow(sess.sessionDate, policy);
-                  const isBeingEdited = editingSessionId === sess.id;
-
-                  return (
-                    <tr key={sess.id}>
-                      <td>{sess.sessionDate}</td>
-                      <td>{sess.sessionType}</td>
-                      <td>
-                        {present} / {total} ({total ? Math.round((present / total) * 100) : 0}%)
-                      </td>
-                      <td>
-                        {sess.enteredBy} · {new Date(sess.updatedAt).toLocaleDateString()}
-                      </td>
-                      <td>
-                        {editable ? (
-                          <button
-                            type="button"
-                            className={`btn-sm ${isBeingEdited ? "btn-primary" : "btn-outline"}`}
-                            onClick={() => startEditSession(sess)}
-                          >
-                            {isBeingEdited ? "Editing..." : "Edit"}
-                          </button>
-                        ) : (
-                          <span className="badge neutral">
-                            Locked (&gt;{editWindowDays} days)
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+        <DataTable
+          columns={historyColumns}
+          rows={sectionSessions}
+          rowKey="id"
+          emptyState={
+            <EmptyState
+              title="No Attendance Sessions Yet"
+              description="Use the form above to record the first class or lab session for this section."
+            />
+          }
+        />
+      </section>
     </div>
   );
 }
